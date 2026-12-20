@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useAccount } from "wagmi";
 import { Notice, Primary } from "@/components/kit";
 import { apiGet, ensureSession, messageFrom } from "@/lib/client/api";
-import { formatUnits, parseBalances, parseTokens } from "@/lib/client/pocket";
+import { formatDisplay, parseBalances, parseTokens, BALANCE_REFRESH } from "@/lib/client/pocket";
 
 export function PocketBalances() {
   const { address } = useAccount();
@@ -26,7 +26,7 @@ export function PocketBalances() {
       const balances = parseBalances(balancePayload, parseTokens(tokenPayload));
       setLines(
         balances.length
-          ? balances.map((row) => `${formatUnits(row.raw, row.decimals)} ${row.symbol}`)
+          ? balances.map((row) => `${formatDisplay(row.raw, row.decimals)} ${row.symbol}`)
           : ["No confidential balance yet."],
       );
     } catch (reason) {
@@ -39,7 +39,11 @@ export function PocketBalances() {
 
   useEffect(() => {
     if (address) void load();
-    // Reload when the connected account changes. Refresh stays explicit.
+    function onRefresh() {
+      if (address) void load();
+    }
+    window.addEventListener(BALANCE_REFRESH, onRefresh);
+    return () => window.removeEventListener(BALANCE_REFRESH, onRefresh);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address]);
 
@@ -53,7 +57,7 @@ export function PocketBalances() {
       </div>
       <ul className="mt-3 space-y-1 text-sm">
         {lines.map((line) => (
-          <li key={line}>{line}</li>
+          <li key={line} className="discreet">{line}</li>
         ))}
       </ul>
       {error ? <Notice tone="danger">{error}</Notice> : null}

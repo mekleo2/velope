@@ -31,7 +31,7 @@ export type QuoteEnvelope = {
   };
 };
 
-export type ActivityKind = "shield" | "swap" | "payout" | "receive";
+export type ActivityKind = "shield" | "swap" | "payout" | "receive" | "cash";
 
 export type ActivityRecord = {
   id: string;
@@ -47,4 +47,13 @@ export type ActivityRecord = {
   status?: string;
   signedQuote?: QuoteEnvelope;
   statusPayload?: unknown;
+  privateKey?: string;
+};
+
+export type ContactRecord = {
+  id: string;
+  label: string;
+  address: string;
+  chain: string;
+  note: string;
 };

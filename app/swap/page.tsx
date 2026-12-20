@@ -2,13 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { useAccount, useSignMessage } from "wagmi";
-import { PocketBalances } from "@/components/balances";
+import { QuotePreview } from "@/components/quote-preview";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
-import { formatUnits, parseBalances, parseTokens, parseUnits, pinnedBscTokens, pollStatus, quoteOf, signIntent, spendableBalances, type PocketBalance } from "@/lib/client/pocket";
+import { formatDisplay, formatUnits, parseBalances, parseTokens, parseUnits, pinnedBscTokens, pollStatus, quoteOf, requestBalanceRefresh, signIntent, spendableBalances, BALANCE_REFRESH, type PocketBalance } from "@/lib/client/pocket";
 import { readUnlockSignature } from "@/lib/client/session";
 import { saveActivity } from "@/lib/client/vault";
-import type { TokenInfo } from "@/lib/types";
+import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
 
 export default function SwapPage() {
   const { address } = useAccount();
@@ -21,6 +21,7 @@ export default function SwapPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [pending, setPending] = useState<QuoteEnvelope | null>(null);
 
   useEffect(() => {
     if (!address) return;
@@ -43,6 +44,21 @@ export default function SwapPage() {
     return () => {
       active = false;
     };
+  }, [address]);
+
+  useEffect(() => {
+    function onRefresh() {
+      if (!address) return;
+      ensureSession(address.toLowerCase()).then(async (session) => {
+        if (!session) return;
+        const [tokenPayload, balancePayload] = await Promise.all([apiGet("/api/tokens"), apiGet("/api/balances", session)]);
+        const nextTokens = parseTokens(tokenPayload);
+        setTokens(nextTokens);
+        setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
+      }).catch(() => undefined);
+    }
+    window.addEventListener(BALANCE_REFRESH, onRefresh);
+    return () => window.removeEventListener(BALANCE_REFRESH, onRefresh);
   }, [address]);
 
   const destinations = pinnedBscTokens(tokens);
@@ -71,12 +87,23 @@ export default function SwapPage() {
       const envelope = quoteOf(quoted);
       const depositAddress = envelope?.quote?.depositAddress;
       if (!depositAddress) throw new Error("Verified quote did not include a deposit address.");
-      await signIntent({
-        depositAddress,
-        signer: address,
-        signMessageAsync,
-      });
-      const status = await pollStatus(depositAddress, envelope?.quote?.depositMemo);
+      setPending(envelope);
+    } catch (reason) {
+      setError(messageFrom(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmSwap() {
+    const source = balances.find((row) => row.assetId === fromId);
+    const target = tokens.find((token) => token.assetId === toId);
+    if (!address || !pending?.quote?.depositAddress || !source || !target) return;
+    setBusy(true);
+    setError("");
+    try {
+      await signIntent({ depositAddress: pending.quote.depositAddress, signer: address, signMessageAsync });
+      const status = await pollStatus(pending.quote.depositAddress, pending.quote.depositMemo);
       const signature = readUnlockSignature();
       if (signature) {
         await saveActivity(signature, address.toLowerCase(), {
@@ -85,14 +112,19 @@ export default function SwapPage() {
           createdAt: new Date().toISOString(),
           memo: "Private rebalance",
           amount,
-          symbol: `${from.symbol} to ${to.symbol}`,
-          assetId: from.assetId,
-          depositAddress,
+          symbol: `${source.symbol} to ${target.symbol}`,
+          assetId: source.assetId,
+          depositAddress: pending.quote.depositAddress,
           status: String((status?.statusPayload as { status?: string } | undefined)?.status ?? "PROCESSING"),
-          signedQuote: envelope ?? undefined,
+          signedQuote: pending,
           statusPayload: status,
         });
       }
+      setPending(null);
+      setAmount("");
+      setFromId("");
+      setToId("");
+      requestBalanceRefresh();
       setNote("Swap submitted inside the pocket. No BSC transaction was broadcast.");
     } catch (reason) {
       setError(messageFrom(reason));
@@ -104,7 +136,6 @@ export default function SwapPage() {
   return (
     <Shell>
       <div className="grid gap-4">
-        <PocketBalances />
         <Card title="Private swap">
         <p className="text-sm text-muted">
           Rebalance assets already in the pocket. Refunds stay in the pocket. One signature, zero BSC gas.
@@ -114,7 +145,7 @@ export default function SwapPage() {
             <option value="">Choose</option>
             {balances.map((row) => (
               <option key={row.assetId} value={row.assetId}>
-                {row.symbol} · {formatUnits(row.raw, row.decimals)}
+                {row.symbol} · {formatDisplay(row.raw, row.decimals)}
               </option>
             ))}
           </select>
@@ -130,15 +161,33 @@ export default function SwapPage() {
           </select>
         </Field>
         <Field label="Amount">
-          <input className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} />
+          <div className="flex gap-2">
+            <input className={`${inputClass} discreet`} value={amount} onChange={(event) => setAmount(event.target.value)} />
+            <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => {
+              const source = balances.find((row) => row.assetId === fromId);
+              if (source) setAmount(formatUnits(source.raw, source.decimals));
+            }}>
+              Max
+            </button>
+          </div>
         </Field>
         <Primary disabled={!address || busy} onClick={swap}>
-          Sign swap
+          Review swap
         </Primary>
         {note ? <Notice tone="ok">{note}</Notice> : null}
         {error ? <Notice tone="danger">{error}</Notice> : null}
       </Card>
       </div>
+      {pending ? (
+        <QuotePreview
+          fromSymbol={balances.find((row) => row.assetId === fromId)?.symbol ?? ""}
+          toSymbol={tokens.find((token) => token.assetId === toId)?.symbol ?? ""}
+          quote={pending}
+          busy={busy}
+          onCancel={() => setPending(null)}
+          onConfirm={confirmSwap}
+        />
+      ) : null}
     </Shell>
   );
 }

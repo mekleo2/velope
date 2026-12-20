@@ -6,6 +6,7 @@ import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/ki
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { signAuthPayload } from "@/lib/client/erc191";
 import { chainBadges, hasBscBadge, isNativeToken, parseTokens, parseUnits, quoteOf } from "@/lib/client/pocket";
+import { encodeFragment, type InvoicePayload } from "@/lib/client/suite";
 import { readUnlockSignature, rememberUnlockSignature, writeSession } from "@/lib/client/session";
 import { saveActivity } from "@/lib/client/vault";
 import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
@@ -37,6 +38,13 @@ export default function ReceivePage() {
   const [assetId, setAssetId] = useState("");
   const [destId, setDestId] = useState("");
   const [amount, setAmount] = useState("");
+  const [tab, setTab] = useState<"receive" | "shield">("receive");
+  const [qr, setQr] = useState("");
+  const [invoiceToken, setInvoiceToken] = useState("");
+  const [invoiceAmount, setInvoiceAmount] = useState("");
+  const [invoiceMemo, setInvoiceMemo] = useState("");
+  const [invoiceLink, setInvoiceLink] = useState("");
+  const [invoiceQr, setInvoiceQr] = useState("");
 
   const account = address?.toLowerCase();
   const bsc = tokens.filter((token) => token.blockchain.toLowerCase() === "bsc");
@@ -173,6 +181,64 @@ export default function ReceivePage() {
   }
 
   const badges = chainBadges(quote);
+  const evmNames = new Set(["eth", "ethereum", "base", "arb", "arbitrum", "bsc", "op", "optimism", "polygon", "pol", "avax", "scroll", "linea"]);
+  const evmBadges = badges.filter((badge) => evmNames.has(badge.blockchain.toLowerCase()));
+  const shared = evmBadges[0] ?? badges[0];
+  const sharedChains = shared
+    ? badges.filter((badge) => badge.address.toLowerCase() === shared.address.toLowerCase())
+    : [];
+
+  useEffect(() => {
+    if (!shared?.address) return;
+    let active = true;
+    import("qrcode")
+      .then((QR) => QR.toString(shared.address, { type: "svg", margin: 1, width: 180 }))
+      .then((svg) => {
+        if (active) setQr(svg);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [shared?.address]);
+
+  async function copy(value: string) {
+    await navigator.clipboard.writeText(value);
+    setNote("Copied.");
+  }
+
+  async function createInvoice() {
+    if (!shared) {
+      setError("Load the shared receive address first.");
+      return;
+    }
+    const token = tokens.find((entry) => entry.assetId === invoiceToken);
+    const payload: InvoicePayload = {
+      kind: "invoice",
+      token: token?.assetId ?? "",
+      symbol: token?.symbol ?? "Any token",
+      amount: invoiceAmount.trim(),
+      memo: invoiceMemo.trim(),
+      address: shared.address,
+      chains: sharedChains.map((badge) => badge.blockchain),
+    };
+    const link = `${window.location.origin}/pay#${encodeFragment(payload)}`;
+    setInvoiceLink(link);
+    const QR = await import("qrcode");
+    setInvoiceQr(await QR.toString(link, { type: "svg", margin: 1, width: 220 }));
+  }
+
+  function downloadInvoiceCard() {
+    if (!invoiceQr) return;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="800"><rect width="100%" height="100%" fill="#1c2318"/><text x="40" y="70" fill="#f4f1e8" font-size="32" font-family="Georgia">Velope invoice</text><text x="40" y="110" fill="#b7b1a3" font-size="16">${invoiceAmount || "Open amount"} ${tokens.find((entry) => entry.assetId === invoiceToken)?.symbol ?? ""}</text><g transform="translate(40,140)">${invoiceQr.replace("<svg", "<svg")}</g></svg>`;
+    const blob = new Blob([svg], { type: "image/svg+xml" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "velope-invoice.svg";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <Shell>
@@ -185,34 +251,89 @@ export default function ReceivePage() {
             {unlocked ? "Unlocked" : "Sign to unlock"}
           </Primary>
         </Card>
+        <div className="flex gap-2">
+          <button type="button" className={`min-h-11 rounded-full px-4 text-sm ${tab === "receive" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setTab("receive")}>
+            Receive from others
+          </button>
+          <button type="button" className={`min-h-11 rounded-full px-4 text-sm ${tab === "shield" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setTab("shield")}>
+            Self-shield
+          </button>
+        </div>
+        {tab === "receive" ? (
         <Card title="Shared EVM Receive Address">
           <p className="text-sm text-muted">
-            For clients, exchanges, and invoices. Ethereum, Arbitrum, Base, and any other chain in the
-            response share this address. It is not labeled as your BSC address.
+            BSC · ETH · Base · Arbitrum · and every other EVM chain 1Click returns on this address.
+            It is not labeled as only your BSC address.
           </p>
           <Primary disabled={!account || busy} onClick={loadReceive}>
             Load receive address
           </Primary>
-          {badges.length > 0 ? (
-            <ul className="grid gap-2">
-              {badges.map((badge) => (
-                <li key={`${badge.blockchain}-${badge.address}`} className="rounded-xl border border-line bg-bg p-3">
-                  <div className="text-xs uppercase tracking-wide text-muted">{badge.blockchain}</div>
-                  <div className="mt-1 break-all font-mono text-sm">{badge.address}</div>
-                  {badge.memo ? <div className="mt-1 text-sm text-muted">Memo {badge.memo}</div> : null}
-                </li>
-              ))}
-            </ul>
+          {shared ? (
+            <div className="grid gap-3 sm:grid-cols-[180px_1fr] sm:items-center">
+              <div className="rounded-xl bg-fg p-2" dangerouslySetInnerHTML={{ __html: qr }} />
+              <div>
+                <div className="break-all font-mono text-sm">{shared.address}</div>
+                <p className="mt-1 text-sm text-muted">{sharedChains.map((badge) => badge.blockchain.toUpperCase()).join(" · ") || "Shared EVM"}</p>
+                <button type="button" className="mt-2 min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => copy(shared.address)}>
+                  Copy
+                </button>
+              </div>
+            </div>
           ) : (
-            <Notice>No chain badges yet. If BSC is absent after loading, use the self-shield card.</Notice>
+            <Notice>No chain badges yet. If BSC is absent after loading, use Self-shield.</Notice>
           )}
+          {badges.length > 0 ? (
+            <details className="rounded-xl border border-line p-3">
+              <summary className="cursor-pointer text-sm">All supported networks ({badges.length})</summary>
+              <ul className="mt-3 grid gap-2">
+                {badges.map((badge) => (
+                  <li key={`${badge.blockchain}-${badge.address}`} className="text-sm">
+                    <span className="uppercase text-muted">{badge.blockchain}</span>
+                    <div className="break-all font-mono text-xs">{badge.address}</div>
+                    {badge.memo ? <div className="text-muted">Memo {badge.memo}</div> : null}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
           {!bscListed && quote ? (
-            <Notice>
-              BSC was not in chainDepositAddresses. Inbound BSC funding uses a one-time quote, not a
-              made-up badge.
-            </Notice>
+            <Notice>BSC was not in chainDepositAddresses. Inbound BSC funding uses a one-time quote, not a made-up badge.</Notice>
+          ) : null}
+          <Field label="Invoice token">
+            <select className={inputClass} value={invoiceToken} onChange={(event) => setInvoiceToken(event.target.value)}>
+              <option value="">Any</option>
+              {tokens.map((token) => (
+                <option key={token.assetId} value={token.assetId}>
+                  {token.symbol} · {token.blockchain}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Exact amount, optional">
+            <input className={inputClass} value={invoiceAmount} onChange={(event) => setInvoiceAmount(event.target.value)} />
+          </Field>
+          <Field label="Memo, stays in the link fragment">
+            <input className={`${inputClass} discreet`} value={invoiceMemo} onChange={(event) => setInvoiceMemo(event.target.value)} />
+          </Field>
+          <Primary type="button" onClick={createInvoice}>
+            Create Private Invoice Link
+          </Primary>
+          {invoiceLink ? (
+            <div className="grid gap-2">
+              <div className="rounded-xl bg-fg p-2" dangerouslySetInnerHTML={{ __html: invoiceQr }} />
+              <p className="break-all text-xs">{invoiceLink}</p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => copy(invoiceLink)}>
+                  Copy link
+                </button>
+                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={downloadInvoiceCard}>
+                  Download QR card
+                </button>
+              </div>
+            </div>
           ) : null}
         </Card>
+        ) : (
         <Card title="Self-shield from this wallet">
           <p className="text-sm text-muted">
             A fresh one-time quote keeps repeated top-ups off the shared receive address. Refunds go
@@ -246,6 +367,7 @@ export default function ReceivePage() {
           </Primary>
           <Notice>If the bridge minimum is higher, the error is shown here instead of a failed silent send.</Notice>
         </Card>
+        )}
         {note ? <Notice tone="ok">{note}</Notice> : null}
         {error ? <Notice tone="danger">{error}</Notice> : null}
       </div>

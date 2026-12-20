@@ -5,6 +5,7 @@ import { useState } from "react";
 import { createConfig, http, WagmiProvider } from "wagmi";
 import { injected } from "wagmi/connectors";
 import { bsc } from "wagmi/chains";
+import { DiscreetProvider } from "@/components/discreet";
 
 const bscMainnet = {
   ...bsc,
@@ -13,26 +14,9 @@ const bscMainnet = {
   },
 };
 
-function rabbyConnector() {
-  return injected({
-    target: {
-      id: "rabby",
-      name: "Rabby",
-      provider(window) {
-        const scoped = window as Window & { rabby?: NonNullable<Window["ethereum"]> };
-        return scoped.rabby;
-      },
-    },
-  });
-}
-
 const config = createConfig({
   chains: [bscMainnet],
-  connectors: [
-    injected({ target: "metaMask" }),
-    rabbyConnector(),
-    injected({ target: "trustWallet" }),
-  ],
+  connectors: [injected()],
   transports: {
     [bscMainnet.id]: http("https://bsc-dataseed.bnbchain.org"),
   },
@@ -43,7 +27,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(() => new QueryClient());
   return (
     <WagmiProvider config={config}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <QueryClientProvider client={queryClient}>
+        <DiscreetProvider>{children}</DiscreetProvider>
+      </QueryClientProvider>
     </WagmiProvider>
   );
 }

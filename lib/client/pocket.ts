@@ -43,6 +43,21 @@ export function parseBalances(payload: unknown, tokens: TokenInfo[]): PocketBala
   });
 }
 
+export function formatDisplay(raw: string, decimals: number) {
+  const full = formatUnits(raw, decimals);
+  if (!full.includes(".")) return full;
+  const [whole, fraction] = full.split(".");
+  const cut = fraction.slice(0, 6).replace(/0+$/, "");
+  const shown = cut.length > 4 ? cut.slice(0, 4) : cut;
+  return shown ? `${whole}.${shown}` : whole;
+}
+
+export const BALANCE_REFRESH = "velope-balances-refresh";
+
+export function requestBalanceRefresh() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(BALANCE_REFRESH));
+}
+
 export function formatUnits(raw: string, decimals: number) {
   const value = BigInt(raw || "0");
   const base = 10n ** BigInt(decimals);

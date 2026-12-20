@@ -7,6 +7,19 @@ import { apiGet, apiPost, ApiError, ensureSession, messageFrom } from "@/lib/cli
 import { signAuthPayload } from "@/lib/client/erc191";
 import { rememberUnlockSignature, writeSession } from "@/lib/client/session";
 
+function redact(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redact);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
+      key,
+      (key === "accessToken" || key === "refreshToken") && typeof entry === "string"
+        ? `${entry.slice(0, 12)}...[redacted]`
+        : redact(entry),
+    ]),
+  );
+}
+
 const enabled = process.env.NEXT_PUBLIC_ENABLE_DEBUG === "true";
 
 export default function DebugPage() {
@@ -30,12 +43,12 @@ export default function DebugPage() {
     setOutput(`${label}…`);
     try {
       const result = await action();
-      setOutput(JSON.stringify(result, null, 2));
+      setOutput(JSON.stringify(redact(result), null, 2));
     } catch (reason) {
       const diag = reason && typeof reason === "object" && "diag" in reason ? (reason as { diag: unknown }).diag : null;
       const body = reason instanceof ApiError ? reason.body : null;
       setError(messageFrom(reason));
-      setOutput(JSON.stringify(diag ?? body ?? { message: messageFrom(reason) }, null, 2));
+      setOutput(JSON.stringify(redact(diag ?? body ?? { message: messageFrom(reason) }), null, 2));
     }
   }
 

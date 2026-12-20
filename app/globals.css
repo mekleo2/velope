@@ -32,6 +32,11 @@
   :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 }
 
+body[data-discreet="on"] .discreet {
+  filter: blur(8px);
+  user-select: none;
+}
+
 @utility display {
   font-family: var(--font-display);
   font-weight: 560;

@@ -2,44 +2,155 @@
 
 import { useEffect, useState } from "react";
 import { isAddress } from "viem";
-import { useAccount, useSignMessage } from "wagmi";
-import { PocketBalances } from "@/components/balances";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { useAccount, useSendTransaction, useSignMessage, useWriteContract } from "wagmi";
+import { QuotePreview } from "@/components/quote-preview";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
-import { formatUnits, parseBalances, parseTokens, parseUnits, pinnedBscTokens, pollStatus, quoteOf, signIntent, spendableBalances, type PocketBalance } from "@/lib/client/pocket";
+import {
+  formatDisplay,
+  formatUnits,
+  isNativeToken,
+  parseBalances,
+  parseTokens,
+  pollStatus,
+  quoteOf,
+  requestBalanceRefresh,
+  signIntent,
+  spendableBalances,
+  type PocketBalance,
+} from "@/lib/client/pocket";
 import { readUnlockSignature } from "@/lib/client/session";
-import { saveActivity } from "@/lib/client/vault";
-import type { TokenInfo } from "@/lib/types";
+import { bnbAmountForUsd, bnbToken, decodeFragment, exactBaseUnits, hygieneCheck, parseCsv, PAYOUT_CHAINS, tokensForChain, type InvoicePayload } from "@/lib/client/suite";
+import { listActivity, listContacts, saveActivity, saveCashLink } from "@/lib/client/vault";
+import type { ContactRecord, QuoteEnvelope, TokenInfo } from "@/lib/types";
 
 type Row = { address: string; amount: string; memo: string; state: string };
-
+type Job = {
+  payoutTo: string;
+  amount: string;
+  origin: string;
+  destination: string;
+  memo: string;
+  swapType: "EXACT_INPUT" | "EXACT_OUTPUT";
+  chain: string;
+  fromSymbol: string;
+  toSymbol: string;
+  row: number;
+  envelope?: QuoteEnvelope | null;
+  privateKey?: string;
+};
 const empty = (): Row => ({ address: "", amount: "", memo: "", state: "" });
+const erc20Transfer = [
+  { type: "function", name: "transfer", stateMutability: "nonpayable", inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ name: "", type: "bool" }] },
+] as const;
 
 export default function PayPage() {
+  const [invoice, setInvoice] = useState<InvoicePayload | null>(null);
+  useEffect(() => {
+    const hash = window.location.hash.replace(/^#/, "");
+    if (!hash) return;
+    try {
+      const parsed = decodeFragment(hash);
+      if (parsed.kind === "invoice" && parsed.address) setInvoice(parsed);
+    } catch {
+      setInvoice(null);
+    }
+  }, []);
+  if (invoice) return <InvoiceScreen invoice={invoice} />;
+  return <PayoutScreen />;
+}
+
+function InvoiceScreen({ invoice }: { invoice: InvoicePayload }) {
+  const { address, chainId } = useAccount();
+  const { sendTransactionAsync } = useSendTransaction();
+  const { writeContractAsync } = useWriteContract();
+  const [tokens, setTokens] = useState<TokenInfo[]>([]);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    apiGet("/api/tokens").then((payload) => setTokens(parseTokens(payload))).catch(() => undefined);
+  }, []);
+  const token = tokens.find((entry) => entry.assetId === invoice.token);
+  async function pay() {
+    if (!address || chainId !== 56 || !isAddress(invoice.address)) {
+      setError("Connect a BSC wallet to pay this invoice on BSC.");
+      return;
+    }
+    try {
+      if (!token || token.blockchain.toLowerCase() !== "bsc" || !invoice.amount) {
+        await navigator.clipboard.writeText(invoice.address);
+        setNote("Address copied. Send on the chain printed on the invoice.");
+        return;
+      }
+      const value = exactBaseUnits(invoice.amount, token.decimals);
+      const txHash = isNativeToken(token)
+        ? await sendTransactionAsync({ to: invoice.address as `0x${string}`, value: BigInt(value), chainId: 56 })
+        : await writeContractAsync({
+            abi: erc20Transfer,
+            address: token.contractAddress as `0x${string}`,
+            functionName: "transfer",
+            args: [invoice.address as `0x${string}`, BigInt(value)],
+            chainId: 56,
+          });
+      setNote(`Submitted ${txHash}. This direct payment is visible on BSC.`);
+    } catch (reason) {
+      setError(messageFrom(reason));
+    }
+  }
+  return (
+    <Shell>
+      <Card title="Private invoice">
+        <p className="discreet text-sm">{invoice.amount || "Open amount"} {invoice.symbol}</p>
+        {invoice.memo ? <p className="discreet text-sm text-muted">{invoice.memo}</p> : null}
+        <p className="text-sm text-muted">{invoice.chains.join(" · ")}</p>
+        <p className="break-all font-mono text-sm">{invoice.address}</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => navigator.clipboard.writeText(invoice.address)}>
+            Copy address
+          </button>
+          <Primary onClick={pay}>Pay from connected wallet</Primary>
+        </div>
+        {note ? <Notice tone="ok">{note}</Notice> : null}
+        {error ? <Notice tone="danger">{error}</Notice> : null}
+      </Card>
+    </Shell>
+  );
+}
+
+function PayoutScreen() {
   const { address } = useAccount();
   const { signMessageAsync } = useSignMessage();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [balances, setBalances] = useState<PocketBalance[]>([]);
+  const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [fromId, setFromId] = useState("");
   const [destId, setDestId] = useState("");
+  const [chain, setChain] = useState("bsc");
+  const [exact, setExact] = useState(false);
+  const [gasUsd, setGasUsd] = useState<0 | 2 | 3 | 5>(0);
   const [rows, setRows] = useState<Row[]>([empty()]);
+  const [csv, setCsv] = useState("");
+  const [cashAmount, setCashAmount] = useState("");
+  const [claimUrl, setClaimUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [hygiene, setHygiene] = useState<{ level: "ok" | "warn"; text: string } | null>(null);
 
   useEffect(() => {
     if (!address) return;
     let active = true;
+    const signature = readUnlockSignature();
     ensureSession(address.toLowerCase())
       .then(async (session) => {
         if (!session) throw new Error("Unlock the pocket first.");
-        const [tokenPayload, balancePayload] = await Promise.all([
-          apiGet("/api/tokens"),
-          apiGet("/api/balances", session),
-        ]);
+        const [tokenPayload, balancePayload] = await Promise.all([apiGet("/api/tokens"), apiGet("/api/balances", session)]);
         if (!active) return;
         const nextTokens = parseTokens(tokenPayload);
         setTokens(nextTokens);
         setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
+        if (signature) setContacts(await listContacts(signature, address.toLowerCase()));
       })
       .catch((reason) => {
         if (active) setError(messageFrom(reason));
@@ -49,71 +160,97 @@ export default function PayPage() {
     };
   }, [address]);
 
+  const destinations = tokensForChain(tokens, chain);
+  const from = balances.find((row) => row.assetId === fromId);
+  const dest = tokens.find((token) => token.assetId === destId);
+
   function update(index: number, patch: Partial<Row>) {
     setRows((current) => current.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)));
   }
 
-  async function payAll() {
+  function fundFresh() {
+    const key = generatePrivateKey();
+    const fresh = privateKeyToAccount(key).address;
+    setRows([{ address: fresh, amount: "", memo: "Fresh operating wallet", state: "", }]);
+    setGasUsd(3);
+    setChain("bsc");
+    setClaimUrl(`${window.location.origin}/claim#${key}`);
+    sessionStorage.setItem("velope.freshKey", key);
+  }
+
+  async function quoteJob(job: Job, account: string) {
+    const quoted = await apiPost("/api/quote", {
+      kind: "payout",
+      account,
+      originAsset: job.origin,
+      destinationAsset: job.destination,
+      amount: job.amount,
+      payoutTo: job.payoutTo,
+      slippageTolerance: 100,
+      swapType: job.swapType,
+      chain: job.chain,
+    });
+    return quoteOf(quoted);
+  }
+
+  async function prepare(nextJobs: Job[]) {
     if (!address) return;
-    const from = balances.find((row) => row.assetId === fromId);
-    const dest = tokens.find((token) => token.assetId === destId);
-    if (!from || !dest) {
-      setError("Choose the pocket asset and the BSC asset the recipient should get.");
-      return;
-    }
-    if (rows.length > 10) {
-      setError("The payout queue is capped at 10 signatures.");
+    if (nextJobs.length > 10) throw new Error("The payout queue is capped at 10 signatures.");
+    const account = address.toLowerCase();
+    const session = await ensureSession(account);
+    if (!session) throw new Error("Unlock the pocket first.");
+    const signature = readUnlockSignature();
+    const history = signature ? await listActivity(signature, account) : [];
+    const quoted: Job[] = [];
+    for (const job of nextJobs) quoted.push({ ...job, envelope: await quoteJob(job, account) });
+    if (quoted.some((job) => !job.envelope?.quote?.depositAddress)) throw new Error("Verified quote did not include a deposit address.");
+    const sample = nextJobs[0];
+    setHygiene(sample ? hygieneCheck(history, rows[0]?.amount || cashAmount, sample.fromSymbol) : null);
+    setJobs(quoted);
+  }
+
+  async function review() {
+    if (!address || !from || !dest) {
+      setError("Choose the pocket asset and what the recipient should get.");
       return;
     }
     setBusy(true);
     setError("");
     try {
-      const session = await ensureSession(address.toLowerCase());
-      if (!session) throw new Error("Unlock the pocket first.");
-      for (let index = 0; index < rows.length; index += 1) {
-        const row = rows[index]!;
-        if (!isAddress(row.address)) throw new Error(`Row ${index + 1} needs a BSC address.`);
-        update(index, { state: "Quoting" });
-        const quoted = await apiPost("/api/quote", {
-          kind: "payout",
-          account: address.toLowerCase(),
-          originAsset: from.assetId,
-          destinationAsset: dest.assetId,
-          amount: parseUnits(row.amount, from.decimals),
-          payoutTo: row.address,
-          slippageTolerance: 100,
-        });
-        const envelope = quoteOf(quoted);
-        const depositAddress = envelope?.quote?.depositAddress;
-        if (!depositAddress) throw new Error("Verified quote did not include a deposit address.");
-        update(index, { state: "Waiting for signature" });
-        await signIntent({ depositAddress, signer: address, signMessageAsync });
-        const status = await pollStatus(depositAddress, envelope?.quote?.depositMemo);
-        const payload = status?.statusPayload as {
-          status?: string;
-          swapDetails?: { destinationChainTxHashes?: Array<{ hash?: string }> };
-        };
-        const txHash = payload?.swapDetails?.destinationChainTxHashes?.find((item) => item.hash?.startsWith("0x"))?.hash;
-        const signature = readUnlockSignature();
-        if (signature) {
-          await saveActivity(signature, address.toLowerCase(), {
-            id: crypto.randomUUID(),
-            kind: "payout",
-            createdAt: new Date().toISOString(),
-            memo: row.memo,
-            amount: row.amount,
-            symbol: from.symbol,
-            assetId: from.assetId,
-            counterparty: row.address.toLowerCase(),
-            depositAddress,
-            txHash,
-            status: payload?.status ?? "PROCESSING",
-            signedQuote: envelope ?? undefined,
-            statusPayload: status,
+      const built: Job[] = rows.map((row, index) => ({
+        payoutTo: row.address,
+        amount: exactBaseUnits(row.amount, exact ? dest.decimals : from.decimals),
+        origin: from.assetId,
+        destination: dest.assetId,
+        memo: row.memo,
+        swapType: exact ? "EXACT_OUTPUT" : "EXACT_INPUT",
+        chain,
+        fromSymbol: from.symbol,
+        toSymbol: dest.symbol,
+        row: index,
+        privateKey: sessionStorage.getItem("velope.freshKey") ?? undefined,
+      }));
+      if (gasUsd) {
+        if (chain !== "bsc") throw new Error("The BNB gas drop is available on BSC payouts.");
+        const native = bnbToken(tokens);
+        if (!native) throw new Error("BNB is not in the active token list.");
+        const gasAmount = bnbAmountForUsd(native, gasUsd);
+        for (const row of rows) {
+          built.push({
+            payoutTo: row.address,
+            amount: gasAmount,
+            origin: from.assetId,
+            destination: native.assetId,
+            memo: "Gas drop",
+            swapType: "EXACT_OUTPUT",
+            chain: "bsc",
+            fromSymbol: from.symbol,
+            toSymbol: "BNB",
+            row: -1,
           });
         }
-        update(index, { state: payload?.status ?? "Submitted" });
       }
+      await prepare(built);
     } catch (reason) {
       setError(messageFrom(reason));
     } finally {
@@ -121,66 +258,212 @@ export default function PayPage() {
     }
   }
 
+  async function reviewCash() {
+    if (!address || !from) return;
+    const native = bnbToken(tokens);
+    if (!native) {
+      setError("BNB is not in the active token list.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const privateKey = generatePrivateKey();
+      const payoutTo = privateKeyToAccount(privateKey).address;
+      setClaimUrl(`${window.location.origin}/claim#${privateKey}`);
+      await prepare([
+        {
+          payoutTo,
+          amount: exactBaseUnits(cashAmount, native.decimals),
+          origin: from.assetId,
+          destination: native.assetId,
+          memo: "Private cash link",
+          swapType: "EXACT_OUTPUT",
+          chain: "bsc",
+          fromSymbol: from.symbol,
+          toSymbol: "BNB",
+          row: 0,
+          privateKey,
+        },
+      ]);
+    } catch (reason) {
+      setError(messageFrom(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirm() {
+    if (!address || !jobs) return;
+    setBusy(true);
+    setError("");
+    try {
+      const account = address.toLowerCase();
+      for (const job of jobs) {
+        const depositAddress = job.envelope?.quote?.depositAddress;
+        if (!depositAddress) throw new Error("Verified quote did not include a deposit address.");
+        if (job.row >= 0) update(job.row, { state: "Waiting for signature" });
+        await signIntent({ depositAddress, signer: address, signMessageAsync });
+        const status = await pollStatus(depositAddress, job.envelope?.quote?.depositMemo);
+        const payload = status?.statusPayload as { status?: string; swapDetails?: { destinationChainTxHashes?: Array<{ hash?: string }> } };
+        const txHash = payload?.swapDetails?.destinationChainTxHashes?.find((item) => item.hash?.startsWith("0x"))?.hash;
+        const signature = readUnlockSignature();
+        if (signature) {
+          const record = {
+            id: crypto.randomUUID(),
+            kind: job.privateKey ? ("cash" as const) : ("payout" as const),
+            createdAt: new Date().toISOString(),
+            memo: job.memo,
+            amount: job.amount,
+            symbol: job.toSymbol,
+            assetId: job.destination,
+            counterparty: job.payoutTo.toLowerCase(),
+            depositAddress,
+            txHash,
+            status: payload?.status ?? "PROCESSING",
+            signedQuote: job.envelope ?? undefined,
+            statusPayload: status,
+            privateKey: job.privateKey,
+          };
+          await saveActivity(signature, account, record);
+          if (job.privateKey) await saveCashLink(signature, account, record);
+        }
+        if (job.row >= 0) update(job.row, { state: payload?.status ?? "Submitted" });
+      }
+      setJobs(null);
+      setRows([empty()]);
+      setCashAmount("");
+      sessionStorage.removeItem("velope.freshKey");
+      requestBalanceRefresh();
+    } catch (reason) {
+      setError(messageFrom(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const share = claimUrl
+    ? `https://t.me/share/url?url=${encodeURIComponent(claimUrl)}`
+    : "";
+
   return (
     <Shell>
-      <div className="grid gap-4">
-      <PocketBalances />
-      <Card title="Pay out on BSC">
-        <p className="text-sm text-muted">
-          Each recipient is a separate signature, up to 10. Recipients do not see each other or the
-          remaining pocket. Refunds stay in the pocket, not on BSC. Your main wallet should not appear
-          as the sender of the payout.
-        </p>
-        <Field label="Pocket asset">
+      <Card title="Pay out">
+        <p className="text-sm text-muted">Each recipient is a separate signature, up to 10. Refunds stay in the pocket.</p>
+        <Field label="From">
           <select className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
             <option value="">Choose</option>
             {balances.map((row) => (
               <option key={row.assetId} value={row.assetId}>
-                {row.symbol} · {formatUnits(row.raw, row.decimals)}
+                {row.symbol} · {formatDisplay(row.raw, row.decimals)}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="BSC asset the recipient receives">
+        {from ? (
+          <button type="button" className="text-sm text-accent" onClick={() => update(0, { amount: formatUnits(from.raw, from.decimals) })}>
+            Max
+          </button>
+        ) : null}
+        <Field label="Recipient chain">
+          <select className={inputClass} value={chain} onChange={(event) => setChain(event.target.value)}>
+            {PAYOUT_CHAINS.map((entry) => (
+              <option key={entry.id} value={entry.id}>{entry.label}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="They receive">
           <select className={inputClass} value={destId} onChange={(event) => setDestId(event.target.value)}>
             <option value="">Choose</option>
-            {pinnedBscTokens(tokens).map((token) => (
-              <option key={token.assetId} value={token.assetId}>
-                {token.symbol}
-              </option>
+            {destinations.map((token) => (
+              <option key={token.assetId} value={token.assetId}>{token.symbol}</option>
             ))}
           </select>
         </Field>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={exact} onChange={(event) => setExact(event.target.checked)} />
+          Exact recipient amount
+        </label>
+        <div className="flex flex-wrap gap-2 text-sm">
+          <span>Include gas drop</span>
+          {[0, 2, 3, 5].map((usd) => (
+            <button key={usd} type="button" className={`min-h-11 rounded-full border px-3 ${gasUsd === usd ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setGasUsd(usd as 0 | 2 | 3 | 5)}>
+              {usd === 0 ? "Off" : `$${usd} BNB`}
+            </button>
+          ))}
+        </div>
+        <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={fundFresh}>
+          Fund fresh operating wallet
+        </button>
+        {contacts.length > 0 ? (
+          <Field label="Contact">
+            <select className={inputClass} value="" onChange={(event) => update(0, { address: event.target.value })}>
+              <option value="">Choose a saved contact</option>
+              {contacts.map((contact) => (
+                <option key={contact.id} value={contact.address}>{contact.label} · {contact.chain}</option>
+              ))}
+            </select>
+          </Field>
+        ) : null}
         {rows.map((row, index) => (
           <div key={index} className="grid gap-2 rounded-xl border border-line p-3">
             <Field label={`Recipient ${index + 1}`}>
               <input className={inputClass} value={row.address} onChange={(event) => update(index, { address: event.target.value })} placeholder="0x…" />
             </Field>
             <Field label="Amount">
-              <input className={inputClass} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} />
+              <input className={`${inputClass} discreet`} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} />
             </Field>
             <Field label="Memo, stored only on this device">
-              <input className={inputClass} value={row.memo} onChange={(event) => update(index, { memo: event.target.value })} />
+              <input className={`${inputClass} discreet`} value={row.memo} onChange={(event) => update(index, { memo: event.target.value })} />
             </Field>
             {row.state ? <Notice>{row.state}</Notice> : null}
           </div>
         ))}
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="min-h-11 rounded-full border border-line px-4"
-            disabled={rows.length >= 10}
-            onClick={() => setRows((current) => [...current, empty()])}
-          >
+          <button type="button" className="min-h-11 rounded-full border border-line px-4" disabled={rows.length >= 10} onClick={() => setRows((current) => [...current, empty()])}>
             Add recipient
           </button>
-          <Primary disabled={!address || busy} onClick={payAll}>
-            Sign payouts
-          </Primary>
+          <Primary disabled={!address || busy} onClick={review}>Review payouts</Primary>
         </div>
+        <Field label="Paste or upload CSV (max 10)">
+          <textarea className="min-h-24 w-full rounded-xl border border-line bg-bg p-3 text-sm" placeholder="address,amount,memo" value={csv} onChange={(event) => setCsv(event.target.value)} />
+        </Field>
+        <input type="file" accept=".csv,text/csv" onChange={(event) => event.target.files?.[0]?.text().then(setCsv)} />
+        <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => {
+          try { setRows(parseCsv(csv)); } catch (reason) { setError(messageFrom(reason)); }
+        }}>
+          Use CSV
+        </button>
+        <Card title="Private Cash Link">
+          <p className="text-sm text-muted">Send BNB with a link. The key is only in the #fragment and in this browser.</p>
+          <Field label="BNB they can claim">
+            <input className={`${inputClass} discreet`} value={cashAmount} onChange={(event) => setCashAmount(event.target.value)} />
+          </Field>
+          <Primary disabled={!address || busy} onClick={reviewCash}>Review cash link</Primary>
+          {claimUrl ? (
+            <div className="grid gap-2">
+              <p className="break-all text-xs">{claimUrl}</p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => navigator.clipboard.writeText(claimUrl)}>Copy</button>
+                <a className="min-h-11 rounded-full border border-line px-3 py-2 text-sm" href={share}>Telegram</a>
+                <a className="min-h-11 rounded-full border border-line px-3 py-2 text-sm" href={`https://wa.me/?text=${encodeURIComponent(claimUrl)}`}>WhatsApp</a>
+              </div>
+            </div>
+          ) : null}
+        </Card>
         {error ? <Notice tone="danger">{error}</Notice> : null}
       </Card>
-      </div>
+      {jobs ? (
+        <QuotePreview
+          fromSymbol={jobs[0]?.fromSymbol ?? ""}
+          toSymbol={jobs[0]?.toSymbol ?? ""}
+          quote={jobs[0]?.envelope ?? null}
+          hygiene={hygiene ?? undefined}
+          busy={busy}
+          onCancel={() => setJobs(null)}
+          onConfirm={confirm}
+        />
+      ) : null}
     </Shell>
   );
 }

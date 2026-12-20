@@ -1,4 +1,4 @@
-import { quoteDeadline, requireAccount, requireAmount, requireAssetId } from "@/lib/server/addresses";
+import { quoteDeadline, requireAccount, requireAmount, requireAssetId, requirePayoutRecipient } from "@/lib/server/addresses";
 import { jsonError, oneClick, OneClickError } from "@/lib/server/oneclick";
 import { stripDepositSecrets, verifyQuoteSignature } from "@/lib/server/verify-quote";
 
@@ -14,20 +14,26 @@ export async function POST(request: Request) {
       amount?: string;
       slippageTolerance?: number;
       payoutTo?: string;
+      swapType?: string;
+      chain?: string;
     };
     const kind = body.kind;
     if (kind !== "shield" && kind !== "swap" && kind !== "payout") {
       return Response.json({ message: "kind must be shield, swap, or payout." }, { status: 400 });
+    }
+    if (body.swapType && body.swapType !== "EXACT_INPUT" && body.swapType !== "EXACT_OUTPUT") {
+      return Response.json({ message: "swapType must be EXACT_INPUT or EXACT_OUTPUT." }, { status: 400 });
     }
     const account = requireAccount(body.account);
     const originAsset = requireAssetId(body.originAsset, "originAsset");
     const destinationAsset = requireAssetId(body.destinationAsset, "destinationAsset");
     const amount = requireAmount(body.amount);
     const slippage = Number.isFinite(body.slippageTolerance) ? Number(body.slippageTolerance) : 100;
+    const swapType = body.swapType === "EXACT_OUTPUT" ? "EXACT_OUTPUT" : "EXACT_INPUT";
 
     const shared = {
       dry: false,
-      swapType: "EXACT_INPUT",
+      swapType,
       originAsset,
       destinationAsset,
       amount,
@@ -58,7 +64,7 @@ export async function POST(request: Request) {
           : {
               ...shared,
               depositType: "CONFIDENTIAL_INTENTS",
-              recipient: requireAccount(body.payoutTo, "payout recipient"),
+              recipient: requirePayoutRecipient(body.payoutTo, body.chain ?? "bsc"),
               recipientType: "DESTINATION_CHAIN",
               refundTo: account,
               refundType: "CONFIDENTIAL_INTENTS",

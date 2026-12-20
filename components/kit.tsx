@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useAccount, useConnect, useDisconnect, useSwitchChain } from "wagmi";
+import { useEffect, useState } from "react";
+import { useAccount, useConfig, useConnect, useDisconnect, useSwitchChain } from "wagmi";
+import { injected } from "wagmi/connectors";
+import type { Connector } from "wagmi";
+import { PocketBalances } from "@/components/balances";
+import { useDiscreet } from "@/components/discreet";
 
 const links = [
   ["/receive", "Receive"],
@@ -11,8 +16,13 @@ const links = [
   ["/activity", "Activity"],
 ] as const;
 
+const BLOCKED = /keplr|subwallet|compass|talisman|pelagus|razor|leap|cosmostation|petra|martian|sui|aptos|polkadot|tronlink|solflare/i;
+
+type Announced = { name: string; rdns: string; icon?: string; provider: unknown };
+
 export function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const showBalances = links.some(([href]) => href === pathname);
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 pb-16 pt-5 sm:px-6">
       <header className="flex flex-col gap-4 border-b border-line pb-4 sm:flex-row sm:items-end sm:justify-between">
@@ -22,7 +32,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </Link>
           <p className="mt-1 text-sm text-muted">Private pocket for BNB Smart Chain · Chain ID 56</p>
         </div>
-        <WalletButton />
+        <div className="flex flex-wrap items-center gap-2">
+          <DiscreetToggle />
+          <WalletButton />
+        </div>
       </header>
       <nav className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {links.map(([href, label]) => {
@@ -40,31 +53,38 @@ export function Shell({ children }: { children: React.ReactNode }) {
           );
         })}
       </nav>
+      {showBalances ? (
+        <div className="mt-4">
+          <PocketBalances />
+        </div>
+      ) : null}
       <main className="mt-6 flex-1">{children}</main>
     </div>
   );
 }
 
+function DiscreetToggle() {
+  const { on, toggle } = useDiscreet();
+  return (
+    <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={toggle} aria-pressed={on}>
+      {on ? "Show amounts" : "Café mode"}
+    </button>
+  );
+}
+
 function WalletButton() {
   const { address, isConnected, chainId } = useAccount();
-  const { connect, connectors, isPending } = useConnect();
   const { disconnect } = useDisconnect();
   const { switchChain } = useSwitchChain();
+  const [open, setOpen] = useState(false);
   if (!isConnected) {
     return (
-      <div className="flex flex-wrap gap-2">
-        {connectors.map((connector) => (
-          <button
-            key={connector.uid}
-            type="button"
-            disabled={isPending}
-            onClick={() => connect({ connector })}
-            className="min-h-11 rounded-full border border-line bg-surface px-3 text-sm"
-          >
-            {connector.name}
-          </button>
-        ))}
-      </div>
+      <>
+        <button type="button" className="min-h-11 rounded-full bg-accent px-4 text-sm font-semibold text-accent-ink" onClick={() => setOpen(true)}>
+          Connect wallet
+        </button>
+        {open ? <WalletModal onClose={() => setOpen(false)} /> : null}
+      </>
     );
   }
   return (
@@ -82,6 +102,74 @@ function WalletButton() {
       <button type="button" className="min-h-11 rounded-full border border-line px-3" onClick={() => disconnect()}>
         Disconnect
       </button>
+    </div>
+  );
+}
+
+function WalletModal({ onClose }: { onClose: () => void }) {
+  const config = useConfig();
+  const { connect, isPending } = useConnect();
+  const [wallets, setWallets] = useState<Announced[]>([]);
+
+  useEffect(() => {
+    const found = new Map<string, Announced>();
+    function add(detail: { info?: { name?: string; rdns?: string; icon?: string }; provider?: unknown }) {
+      const name = detail.info?.name ?? "Browser wallet";
+      const rdns = detail.info?.rdns ?? name;
+      if (BLOCKED.test(`${name} ${rdns}`)) return;
+      const key = rdns.toLowerCase() || name.toLowerCase();
+      if (found.has(key)) return;
+      found.set(key, { name, rdns, icon: detail.info?.icon, provider: detail.provider });
+      setWallets([...found.values()]);
+    }
+    function onAnnounce(event: Event) {
+      add((event as CustomEvent).detail);
+    }
+    window.addEventListener("eip6963:announceProvider", onAnnounce);
+    window.dispatchEvent(new Event("eip6963:requestProvider"));
+    return () => window.removeEventListener("eip6963:announceProvider", onAnnounce);
+  }, []);
+
+  function choose(wallet: Announced) {
+    const setup = (config as unknown as { _internal: { connectors: { setup: (fn: ReturnType<typeof injected>) => Connector } } })._internal
+      .connectors.setup;
+    const connector = setup(
+      injected({
+        target: {
+          id: wallet.rdns,
+          name: wallet.name,
+          provider: () => wallet.provider as NonNullable<Window["ethereum"]>,
+        },
+      }),
+    );
+    connect({ connector }, { onSuccess: onClose });
+  }
+
+  return (
+    <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/60 p-4 sm:items-center" onClick={onClose}>
+      <div className="w-full max-w-md rounded-card border border-line bg-surface p-4" onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-center justify-between">
+          <h2 className="display text-2xl">Connect wallet</h2>
+          <button type="button" className="min-h-11 px-3" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        <div className="mt-3 grid gap-2">
+          {wallets.length === 0 ? <p className="text-sm text-muted">Looking for EVM wallets in this browser…</p> : null}
+          {wallets.map((wallet) => (
+            <button
+              key={wallet.rdns}
+              type="button"
+              disabled={isPending}
+              onClick={() => choose(wallet)}
+              className="flex min-h-11 items-center gap-3 rounded-xl border border-line bg-bg px-3 text-left"
+            >
+              {wallet.icon ? <img src={wallet.icon} alt="" className="h-6 w-6" /> : null}
+              {wallet.name}
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
