@@ -13,15 +13,19 @@ function saltBytes(hex: string) {
   return salt;
 }
 
-export function encodeVersionedNonce(saltHex: string, deadlineMs: number) {
-  if (!Number.isSafeInteger(deadlineMs)) throw new Error("deadlineMs must be an integer millisecond timestamp");
+export function encodeVersionedNonce(saltHex: string, deadlineMs: number, startMs: number) {
+  if (!Number.isSafeInteger(deadlineMs) || !Number.isSafeInteger(startMs)) {
+    throw new Error("deadlineMs and startMs must be integer millisecond timestamps");
+  }
   const salt = saltBytes(saltHex);
   const bytes = new Uint8Array(32);
   bytes.set(VERSIONED_MAGIC_PREFIX, 0);
   bytes[4] = 0;
   bytes.set(salt, 5);
-  new DataView(bytes.buffer).setBigUint64(9, BigInt(deadlineMs) * 1_000_000n, true);
-  crypto.getRandomValues(bytes.subarray(17));
+  const view = new DataView(bytes.buffer);
+  view.setBigUint64(9, BigInt(deadlineMs) * 1_000_000n, true);
+  view.setBigUint64(17, BigInt(startMs) * 1_000_000n, true);
+  crypto.getRandomValues(bytes.subarray(25));
   return base64.encode(bytes);
 }
 
@@ -40,12 +44,13 @@ export async function buildAuthPayload(address: string) {
     throw new Error("signer_id must be a lowercase 0x address");
   }
   const salt = await currentSaltHex();
-  const deadlineMs = Date.now() + 5 * 60 * 1000;
+  const startMs = Date.now();
+  const deadlineMs = startMs + 5 * 60 * 1000;
   const payloadString = JSON.stringify({
     signer_id: signerId,
     verifying_contract: "intents.near",
     deadline: new Date(deadlineMs).toISOString(),
-    nonce: encodeVersionedNonce(salt, deadlineMs),
+    nonce: encodeVersionedNonce(salt, deadlineMs, startMs),
     intents: [],
   });
   return payloadString;
