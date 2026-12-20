@@ -1,35 +1,56 @@
-import { base58 } from "@scure/base";
+import { base58, base64 } from "@scure/base";
+import { recoverMessageAddress } from "viem";
 
-const SALT = new Uint8Array([0xe1, 0x10, 0xf3, 0x17]);
+const VERSIONED_MAGIC_PREFIX = new Uint8Array([0x56, 0x28, 0xf6, 0xc6]);
 
-function writeUint64LE(target: Uint8Array, offset: number, value: bigint) {
-  let rest = value;
-  for (let index = 0; index < 8; index += 1) {
-    target[offset + index] = Number(rest & 0xffn);
-    rest >>= 8n;
+function saltBytes(hex: string) {
+  const clean = hex.replace(/^0x/i, "");
+  if (!/^[0-9a-fA-F]{8}$/.test(clean)) throw new Error("current_salt must be 4 bytes");
+  const salt = new Uint8Array(4);
+  for (let index = 0; index < 4; index += 1) {
+    salt[index] = Number.parseInt(clean.slice(index * 2, index * 2 + 2), 16);
   }
+  return salt;
 }
 
-export function versionedNonce(now = new Date()) {
-  const bytes = new Uint8Array(19);
-  bytes.set(SALT, 0);
-  const nanos = BigInt(now.getTime()) * 1_000_000n;
-  writeUint64LE(bytes, 4, nanos);
-  crypto.getRandomValues(bytes.subarray(12));
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
+export function encodeVersionedNonce(saltHex: string, deadline: Date) {
+  const salt = saltBytes(saltHex);
+  const random = new Uint8Array(15);
+  crypto.getRandomValues(random);
+  const inner = new Uint8Array(27);
+  inner.set(salt, 0);
+  new DataView(inner.buffer).setBigUint64(4, BigInt(deadline.getTime()) * 1_000_000n, true);
+  inner.set(random, 12);
+  const bytes = new Uint8Array(32);
+  bytes.set(VERSIONED_MAGIC_PREFIX, 0);
+  bytes[4] = 0;
+  bytes.set(inner, 5);
+  return base64.encode(bytes);
 }
 
-export function buildAuthPayload(address: string) {
-  const deadline = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-  return JSON.stringify({
-    signer_id: address.toLowerCase(),
+async function currentSaltHex() {
+  const response = await fetch("/api/auth/salt", { cache: "no-store" });
+  const body = (await response.json().catch(() => ({}))) as { salt?: string; message?: string };
+  if (!response.ok || !body.salt) {
+    throw new Error(body.message || "Could not read the current intents salt");
+  }
+  return body.salt;
+}
+
+export async function buildAuthPayload(address: string) {
+  const signerId = address.toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(signerId)) {
+    throw new Error("signer_id must be a lowercase 0x address");
+  }
+  const deadline = new Date(Date.now() + 10 * 60 * 1000);
+  const payloadString = JSON.stringify({
+    signer_id: signerId,
     verifying_contract: "intents.near",
-    deadline,
-    nonce: versionedNonce(),
+    deadline: deadline.toISOString(),
+    nonce: encodeVersionedNonce(await currentSaltHex(), deadline),
     intents: [],
   });
+  return payloadString;
 }
 
 export function normalizeErc191Signature(signature: string) {
@@ -41,18 +62,46 @@ export function normalizeErc191Signature(signature: string) {
   for (let index = 0; index < 65; index += 1) {
     bytes[index] = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
   }
+  if (bytes.length !== 65) throw new Error("ERC-191 signature must be 65 bytes");
   const vBefore = bytes[64] ?? 0;
-  let v = vBefore;
-  if (v >= 35) v = (v - 35) % 2;
-  else if (v >= 27) v = v - 27;
-  if (v !== 0 && v !== 1) {
+  if (bytes[64] >= 27) bytes[64] = bytes[64] - 27;
+  if (bytes[64] !== 0 && bytes[64] !== 1) {
     throw new Error(`Cannot normalize recovery byte ${vBefore} into {0, 1}`);
   }
-  bytes[64] = v;
   return {
     vBefore,
-    vAfter: v,
+    vAfter: bytes[64],
+    byteLength: bytes.length,
     signature: `secp256k1:${base58.encode(bytes)}`,
     raw: bytes,
   };
+}
+
+export async function signAuthPayload(
+  address: string,
+  signMessage: (message: string) => Promise<`0x${string}`>,
+) {
+  const payloadString = await buildAuthPayload(address);
+  const signatureHex = await signMessage(payloadString);
+  const normalized = normalizeErc191Signature(signatureHex);
+  const recovered = (await recoverMessageAddress({ message: payloadString, signature: signatureHex })).toLowerCase();
+  const signedData = {
+    standard: "erc191" as const,
+    payload: payloadString,
+    signature: normalized.signature,
+  };
+  if (recovered !== address.toLowerCase()) {
+    const error = new Error(`Recovered ${recovered} does not match ${address.toLowerCase()}`);
+    Object.assign(error, {
+      diag: {
+        v_raw: normalized.vBefore,
+        v_normalized: normalized.vAfter,
+        byteLength: normalized.byteLength,
+        recovered,
+        signedData,
+      },
+    });
+    throw error;
+  }
+  return { payloadString, signatureHex, recovered, signedData, ...normalized };
 }

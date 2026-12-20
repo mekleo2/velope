@@ -2,15 +2,17 @@ import { readSession, writeSession, type PocketSession } from "@/lib/client/sess
 
 export class ApiError extends Error {
   body: unknown;
-  constructor(message: string, body: unknown) {
+  status: number;
+  constructor(message: string, body: unknown, status: number) {
     super(message);
     this.body = body;
+    this.status = status;
   }
 }
 
 async function parse(response: Response) {
   const body = (await response.json().catch(() => ({}))) as { message?: string };
-  if (!response.ok) throw new ApiError(body.message || `Request failed (${response.status})`, body);
+  if (!response.ok) throw new ApiError(body.message || `Request failed (${response.status})`, body, response.status);
   return body;
 }
 

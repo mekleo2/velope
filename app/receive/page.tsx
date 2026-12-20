@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useAccount, useSendTransaction, useSignMessage, useWriteContract } from "wagmi";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
-import { buildAuthPayload, normalizeErc191Signature } from "@/lib/client/erc191";
+import { signAuthPayload } from "@/lib/client/erc191";
 import { chainBadges, hasBscBadge, isNativeToken, parseTokens, parseUnits, quoteOf } from "@/lib/client/pocket";
 import { readUnlockSignature, rememberUnlockSignature, writeSession } from "@/lib/client/session";
 import { saveActivity } from "@/lib/client/vault";
@@ -54,12 +54,10 @@ export default function ReceivePage() {
     setBusy(true);
     setError("");
     try {
-      const payload = buildAuthPayload(address);
-      const signatureHex = await signMessageAsync({ message: payload });
-      const normalized = normalizeErc191Signature(signatureHex);
-      rememberUnlockSignature(normalized.raw);
+      const signed = await signAuthPayload(address, (message) => signMessageAsync({ message }));
+      rememberUnlockSignature(signed.raw);
       const auth = (await apiPost("/api/auth/authenticate", {
-        signedData: { standard: "erc191", payload, signature: normalized.signature },
+        signedData: signed.signedData,
       })) as { accessToken: string; refreshToken: string; expiresIn: number; refreshExpiresIn: number };
       writeSession({
         accessToken: auth.accessToken,

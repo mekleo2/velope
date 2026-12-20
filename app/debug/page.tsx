@@ -3,8 +3,8 @@
 import { useState } from "react";
 import { useAccount, useSignMessage } from "wagmi";
 import { Card, Notice, Primary, Shell } from "@/components/kit";
-import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
-import { buildAuthPayload, normalizeErc191Signature } from "@/lib/client/erc191";
+import { apiGet, apiPost, ApiError, ensureSession, messageFrom } from "@/lib/client/api";
+import { signAuthPayload } from "@/lib/client/erc191";
 import { rememberUnlockSignature, writeSession } from "@/lib/client/session";
 
 const enabled = process.env.NEXT_PUBLIC_ENABLE_DEBUG === "true";
@@ -32,8 +32,9 @@ export default function DebugPage() {
       const result = await action();
       setOutput(JSON.stringify(result, null, 2));
     } catch (reason) {
+      const diag = reason && typeof reason === "object" && "diag" in reason ? (reason as { diag: unknown }).diag : null;
       setError(messageFrom(reason));
-      setOutput("");
+      setOutput(diag ? JSON.stringify(diag, null, 2) : "");
     }
   }
 
@@ -52,21 +53,38 @@ export default function DebugPage() {
             disabled={!address}
             onClick={() =>
               run("auth", async () => {
-                const payload = buildAuthPayload(address!);
-                const signatureHex = await signMessageAsync({ message: payload });
-                const normalized = normalizeErc191Signature(signatureHex);
-                rememberUnlockSignature(normalized.raw);
-                const auth = (await apiPost("/api/auth/authenticate", {
-                  signedData: { standard: "erc191", payload, signature: normalized.signature },
-                })) as { accessToken: string; refreshToken: string; expiresIn: number; refreshExpiresIn: number };
-                writeSession({
-                  accessToken: auth.accessToken,
-                  refreshToken: auth.refreshToken,
-                  accessExpiresAt: Date.now() + auth.expiresIn * 1000,
-                  refreshExpiresAt: Date.now() + auth.refreshExpiresIn * 1000,
-                  address: address!.toLowerCase(),
-                });
-                return { vBefore: normalized.vBefore, vAfter: normalized.vAfter, auth };
+                const signed = await signAuthPayload(address!, (message) => signMessageAsync({ message }));
+                rememberUnlockSignature(signed.raw);
+                const diag = {
+                  v_raw: signed.vBefore,
+                  v_normalized: signed.vAfter,
+                  byteLength: signed.byteLength,
+                  recovered: signed.recovered,
+                  signedData: signed.signedData,
+                };
+                try {
+                  const auth = (await apiPost("/api/auth/authenticate", {
+                    signedData: signed.signedData,
+                  })) as { accessToken: string; refreshToken: string; expiresIn: number; refreshExpiresIn: number };
+                  writeSession({
+                    accessToken: auth.accessToken,
+                    refreshToken: auth.refreshToken,
+                    accessExpiresAt: Date.now() + auth.expiresIn * 1000,
+                    refreshExpiresAt: Date.now() + auth.refreshExpiresIn * 1000,
+                    address: address!.toLowerCase(),
+                  });
+                  return { httpStatus: 200, ...diag, auth };
+                } catch (reason) {
+                  const error = reason instanceof Error ? reason : new Error("Authentication failed");
+                  Object.assign(error, {
+                    diag: {
+                      httpStatus: reason instanceof ApiError ? reason.status : undefined,
+                      upstream: reason instanceof ApiError ? reason.body : { message: messageFrom(reason) },
+                      ...diag,
+                    },
+                  });
+                  throw error;
+                }
               })
             }
           >
