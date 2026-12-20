@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAccount } from "wagmi";
 import { Notice, Primary } from "@/components/kit";
 import { apiGet, ensureSession, messageFrom } from "@/lib/client/api";
@@ -18,20 +18,30 @@ export function PocketBalances() {
     setError("");
     try {
       const session = await ensureSession(address.toLowerCase());
-      if (!session) throw new Error("Unlock the pocket on Receive first.");
-      const tokens = parseTokens(await apiGet("/api/tokens"));
-      const balances = parseBalances(await apiGet("/api/balances", session), tokens);
+      if (!session) throw new Error("Unlock the pocket first.");
+      const [tokenPayload, balancePayload] = await Promise.all([
+        apiGet("/api/tokens"),
+        apiGet("/api/balances", session),
+      ]);
+      const balances = parseBalances(balancePayload, parseTokens(tokenPayload));
       setLines(
         balances.length
           ? balances.map((row) => `${formatUnits(row.raw, row.decimals)} ${row.symbol}`)
           : ["No confidential balance yet."],
       );
     } catch (reason) {
+      setLines([]);
       setError(messageFrom(reason));
     } finally {
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (address) void load();
+    // Reload when the connected account changes. Refresh stays explicit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address]);
 
   return (
     <div className="rounded-card border border-line bg-surface-2 p-4">

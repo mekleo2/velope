@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import { isAddress } from "viem";
 import { useAccount, useSignMessage } from "wagmi";
+import { PocketBalances } from "@/components/balances";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
-import { bscTokens, parseTokens, parseUnits, pocketTokens, pollStatus, quoteOf, signIntent } from "@/lib/client/pocket";
+import { formatUnits, parseBalances, parseTokens, parseUnits, pinnedBscTokens, pollStatus, quoteOf, signIntent, spendableBalances, type PocketBalance } from "@/lib/client/pocket";
 import { readUnlockSignature } from "@/lib/client/session";
 import { saveActivity } from "@/lib/client/vault";
 import type { TokenInfo } from "@/lib/types";
@@ -18,6 +19,7 @@ export default function PayPage() {
   const { address } = useAccount();
   const { signMessageAsync } = useSignMessage();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
+  const [balances, setBalances] = useState<PocketBalance[]>([]);
   const [fromId, setFromId] = useState("");
   const [destId, setDestId] = useState("");
   const [rows, setRows] = useState<Row[]>([empty()]);
@@ -25,10 +27,27 @@ export default function PayPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    apiGet("/api/tokens")
-      .then((payload) => setTokens(parseTokens(payload)))
-      .catch((reason) => setError(messageFrom(reason)));
-  }, []);
+    if (!address) return;
+    let active = true;
+    ensureSession(address.toLowerCase())
+      .then(async (session) => {
+        if (!session) throw new Error("Unlock the pocket first.");
+        const [tokenPayload, balancePayload] = await Promise.all([
+          apiGet("/api/tokens"),
+          apiGet("/api/balances", session),
+        ]);
+        if (!active) return;
+        const nextTokens = parseTokens(tokenPayload);
+        setTokens(nextTokens);
+        setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
+      })
+      .catch((reason) => {
+        if (active) setError(messageFrom(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, [address]);
 
   function update(index: number, patch: Partial<Row>) {
     setRows((current) => current.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)));
@@ -36,7 +55,7 @@ export default function PayPage() {
 
   async function payAll() {
     if (!address) return;
-    const from = tokens.find((token) => token.assetId === fromId);
+    const from = balances.find((row) => row.assetId === fromId);
     const dest = tokens.find((token) => token.assetId === destId);
     if (!from || !dest) {
       setError("Choose the pocket asset and the BSC asset the recipient should get.");
@@ -50,7 +69,7 @@ export default function PayPage() {
     setError("");
     try {
       const session = await ensureSession(address.toLowerCase());
-      if (!session) throw new Error("Unlock the pocket on the Receive screen first.");
+      if (!session) throw new Error("Unlock the pocket first.");
       for (let index = 0; index < rows.length; index += 1) {
         const row = rows[index]!;
         if (!isAddress(row.address)) throw new Error(`Row ${index + 1} needs a BSC address.`);
@@ -104,6 +123,8 @@ export default function PayPage() {
 
   return (
     <Shell>
+      <div className="grid gap-4">
+      <PocketBalances />
       <Card title="Pay out on BSC">
         <p className="text-sm text-muted">
           Each recipient is a separate signature, up to 10. Recipients do not see each other or the
@@ -113,9 +134,9 @@ export default function PayPage() {
         <Field label="Pocket asset">
           <select className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
             <option value="">Choose</option>
-            {pocketTokens(tokens).map((token) => (
-              <option key={token.assetId} value={token.assetId}>
-                {token.symbol}
+            {balances.map((row) => (
+              <option key={row.assetId} value={row.assetId}>
+                {row.symbol} · {formatUnits(row.raw, row.decimals)}
               </option>
             ))}
           </select>
@@ -123,7 +144,7 @@ export default function PayPage() {
         <Field label="BSC asset the recipient receives">
           <select className={inputClass} value={destId} onChange={(event) => setDestId(event.target.value)}>
             <option value="">Choose</option>
-            {bscTokens(tokens).map((token) => (
+            {pinnedBscTokens(tokens).map((token) => (
               <option key={token.assetId} value={token.assetId}>
                 {token.symbol}
               </option>
@@ -159,6 +180,7 @@ export default function PayPage() {
         </div>
         {error ? <Notice tone="danger">{error}</Notice> : null}
       </Card>
+      </div>
     </Shell>
   );
 }

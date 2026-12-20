@@ -5,7 +5,7 @@ import { useAccount, useSignMessage } from "wagmi";
 import { PocketBalances } from "@/components/balances";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
-import { parseTokens, parseUnits, pocketTokens, pollStatus, quoteOf, signIntent } from "@/lib/client/pocket";
+import { formatUnits, parseBalances, parseTokens, parseUnits, pinnedBscTokens, pollStatus, quoteOf, signIntent, spendableBalances, type PocketBalance } from "@/lib/client/pocket";
 import { readUnlockSignature } from "@/lib/client/session";
 import { saveActivity } from "@/lib/client/vault";
 import type { TokenInfo } from "@/lib/types";
@@ -14,6 +14,7 @@ export default function SwapPage() {
   const { address } = useAccount();
   const { signMessageAsync } = useSignMessage();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
+  const [balances, setBalances] = useState<PocketBalance[]>([]);
   const [fromId, setFromId] = useState("");
   const [toId, setToId] = useState("");
   const [amount, setAmount] = useState("");
@@ -22,26 +23,43 @@ export default function SwapPage() {
   const [note, setNote] = useState("");
 
   useEffect(() => {
-    apiGet("/api/tokens")
-      .then((payload) => setTokens(parseTokens(payload)))
-      .catch((reason) => setError(messageFrom(reason)));
-  }, []);
+    if (!address) return;
+    let active = true;
+    ensureSession(address.toLowerCase())
+      .then(async (session) => {
+        if (!session) throw new Error("Unlock the pocket first.");
+        const [tokenPayload, balancePayload] = await Promise.all([
+          apiGet("/api/tokens"),
+          apiGet("/api/balances", session),
+        ]);
+        if (!active) return;
+        const nextTokens = parseTokens(tokenPayload);
+        setTokens(nextTokens);
+        setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
+      })
+      .catch((reason) => {
+        if (active) setError(messageFrom(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, [address]);
 
-  const choices = pocketTokens(tokens);
+  const destinations = pinnedBscTokens(tokens);
 
   async function swap() {
     if (!address) return;
-    const from = tokens.find((token) => token.assetId === fromId);
+    const from = balances.find((row) => row.assetId === fromId);
     const to = tokens.find((token) => token.assetId === toId);
     if (!from || !to) {
-      setError("Choose two pocket assets.");
+      setError("Choose a pocket asset and a BSC asset.");
       return;
     }
     setBusy(true);
     setError("");
     try {
       const session = await ensureSession(address.toLowerCase());
-      if (!session) throw new Error("Unlock the pocket on the Receive screen first.");
+      if (!session) throw new Error("Unlock the pocket first.");
       const quoted = await apiPost("/api/quote", {
         kind: "swap",
         account: address.toLowerCase(),
@@ -94,9 +112,9 @@ export default function SwapPage() {
         <Field label="From">
           <select className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
             <option value="">Choose</option>
-            {choices.map((token) => (
-              <option key={token.assetId} value={token.assetId}>
-                {token.symbol} · {token.blockchain}
+            {balances.map((row) => (
+              <option key={row.assetId} value={row.assetId}>
+                {row.symbol} · {formatUnits(row.raw, row.decimals)}
               </option>
             ))}
           </select>
@@ -104,7 +122,7 @@ export default function SwapPage() {
         <Field label="To">
           <select className={inputClass} value={toId} onChange={(event) => setToId(event.target.value)}>
             <option value="">Choose</option>
-            {choices.filter((token) => token.assetId !== fromId).map((token) => (
+            {destinations.filter((token) => token.assetId !== fromId).map((token) => (
               <option key={token.assetId} value={token.assetId}>
                 {token.symbol} · {token.blockchain}
               </option>

@@ -7,24 +7,39 @@ export function parseTokens(payload: unknown): TokenInfo[] {
   return record.tokens ?? [];
 }
 
-export function parseBalances(payload: unknown, tokens: TokenInfo[]) {
+export type PocketBalance = {
+  assetId: string;
+  raw: string;
+  symbol: string;
+  decimals: number;
+  blockchain: string;
+  source: "private";
+};
+
+export function parseBalances(payload: unknown, tokens: TokenInfo[]): PocketBalance[] {
   const record = payload as Record<string, unknown>;
   const list = Array.isArray(payload)
     ? payload
     : Array.isArray(record.balances)
       ? record.balances
-      : Array.isArray(record.items)
-        ? record.items
-        : Array.isArray(record.tokens)
-          ? record.tokens
-          : [];
+      : [];
   return list.flatMap((item) => {
     const row = item as Record<string, unknown>;
-    const assetId = String(row.assetId ?? row.token ?? row.asset ?? "");
-    if (!assetId) return [];
+    if (row.source !== "private") return [];
+    const assetId = typeof row.tokenId === "string" ? row.tokenId : "";
+    const raw = typeof row.available === "string" ? row.available : "";
+    if (!assetId || !/^\d+$/.test(raw)) return [];
     const token = tokens.find((entry) => entry.assetId === assetId);
-    const raw = String(row.balance ?? row.amount ?? row.available ?? "0");
-    return [{ assetId, raw, symbol: token?.symbol ?? assetId, decimals: token?.decimals ?? 18, blockchain: token?.blockchain ?? "" }];
+    return [
+      {
+        assetId,
+        raw,
+        symbol: token?.symbol || assetId,
+        decimals: token && Number.isInteger(token.decimals) ? token.decimals : 18,
+        blockchain: token?.blockchain ?? "",
+        source: "private",
+      },
+    ];
   });
 }
 
@@ -53,6 +68,29 @@ export function isNativeToken(token: TokenInfo) {
 
 export function bscTokens(tokens: TokenInfo[]) {
   return tokens.filter((token) => token.blockchain.toLowerCase() === "bsc");
+}
+
+const BSC_PIN = ["BNB", "USDT", "USDC"];
+
+export function pinnedBscTokens(tokens: TokenInfo[]) {
+  return bscTokens(tokens).slice().sort((left, right) => {
+    const leftRank = BSC_PIN.indexOf(left.symbol.toUpperCase());
+    const rightRank = BSC_PIN.indexOf(right.symbol.toUpperCase());
+    const leftOrder = leftRank === -1 ? BSC_PIN.length : leftRank;
+    const rightOrder = rightRank === -1 ? BSC_PIN.length : rightRank;
+    if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+    return left.symbol.localeCompare(right.symbol);
+  });
+}
+
+export function spendableBalances(balances: PocketBalance[]) {
+  return balances.filter((row) => {
+    try {
+      return BigInt(row.raw) > 0n;
+    } catch {
+      return false;
+    }
+  });
 }
 
 export function pocketTokens(tokens: TokenInfo[]) {
