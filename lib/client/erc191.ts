@@ -13,18 +13,15 @@ function saltBytes(hex: string) {
   return salt;
 }
 
-export function encodeVersionedNonce(saltHex: string, deadline: Date) {
+export function encodeVersionedNonce(saltHex: string, deadlineMs: number) {
+  if (!Number.isSafeInteger(deadlineMs)) throw new Error("deadlineMs must be an integer millisecond timestamp");
   const salt = saltBytes(saltHex);
-  const random = new Uint8Array(15);
-  crypto.getRandomValues(random);
-  const inner = new Uint8Array(27);
-  inner.set(salt, 0);
-  new DataView(inner.buffer).setBigUint64(4, BigInt(deadline.getTime()) * 1_000_000n, true);
-  inner.set(random, 12);
   const bytes = new Uint8Array(32);
   bytes.set(VERSIONED_MAGIC_PREFIX, 0);
   bytes[4] = 0;
-  bytes.set(inner, 5);
+  bytes.set(salt, 5);
+  new DataView(bytes.buffer).setBigUint64(9, BigInt(deadlineMs) * 1_000_000n, true);
+  crypto.getRandomValues(bytes.subarray(17));
   return base64.encode(bytes);
 }
 
@@ -42,12 +39,13 @@ export async function buildAuthPayload(address: string) {
   if (!/^0x[0-9a-f]{40}$/.test(signerId)) {
     throw new Error("signer_id must be a lowercase 0x address");
   }
-  const deadline = new Date(Date.now() + 10 * 60 * 1000);
+  const salt = await currentSaltHex();
+  const deadlineMs = Date.now() + 5 * 60 * 1000;
   const payloadString = JSON.stringify({
     signer_id: signerId,
     verifying_contract: "intents.near",
-    deadline: deadline.toISOString(),
-    nonce: encodeVersionedNonce(await currentSaltHex(), deadline),
+    deadline: new Date(deadlineMs).toISOString(),
+    nonce: encodeVersionedNonce(salt, deadlineMs),
     intents: [],
   });
   return payloadString;
@@ -85,11 +83,15 @@ export async function signAuthPayload(
   const signatureHex = await signMessage(payloadString);
   const normalized = normalizeErc191Signature(signatureHex);
   const recovered = (await recoverMessageAddress({ message: payloadString, signature: signatureHex })).toLowerCase();
+  const parsed = JSON.parse(payloadString) as { deadline?: string; nonce?: string };
+  const nonceBase64 = parsed.nonce ?? "";
+  const nonceHex = Array.from(base64.decode(nonceBase64), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const signedData = {
     standard: "erc191" as const,
     payload: payloadString,
     signature: normalized.signature,
   };
+  const timing = { deadline: parsed.deadline ?? "", nonceBase64, nonceHex };
   if (recovered !== address.toLowerCase()) {
     const error = new Error(`Recovered ${recovered} does not match ${address.toLowerCase()}`);
     Object.assign(error, {
@@ -98,10 +100,11 @@ export async function signAuthPayload(
         v_normalized: normalized.vAfter,
         byteLength: normalized.byteLength,
         recovered,
+        ...timing,
         signedData,
       },
     });
     throw error;
   }
-  return { payloadString, signatureHex, recovered, signedData, ...normalized };
+  return { payloadString, signatureHex, recovered, signedData, ...timing, ...normalized };
 }

@@ -60,6 +60,9 @@ export default function DebugPage() {
                   v_normalized: signed.vAfter,
                   byteLength: signed.byteLength,
                   recovered: signed.recovered,
+                  deadline: signed.deadline,
+                  nonceBase64: signed.nonceBase64,
+                  nonceHex: signed.nonceHex,
                   signedData: signed.signedData,
                 };
                 try {
@@ -116,7 +119,7 @@ export default function DebugPage() {
           </Primary>
         </div>
         {error ? <Notice tone="danger">{error}</Notice> : null}
-        <pre className="max-h-[32rem] overflow-auto rounded-xl bg-bg p-3 text-xs text-fg">{output}</pre>
+        <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-all rounded-xl bg-bg p-3 text-xs text-fg">{output}</pre>
       </Card>
     </Shell>
   );
