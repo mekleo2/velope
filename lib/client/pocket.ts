@@ -1,0 +1,108 @@
+import { apiGet, apiPost } from "@/lib/client/api";
+import { normalizeErc191Signature } from "@/lib/client/erc191";
+import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
+
+export function parseTokens(payload: unknown): TokenInfo[] {
+  const record = payload as { tokens?: TokenInfo[] };
+  return record.tokens ?? [];
+}
+
+export function parseBalances(payload: unknown, tokens: TokenInfo[]) {
+  const record = payload as Record<string, unknown>;
+  const list = Array.isArray(payload)
+    ? payload
+    : Array.isArray(record.balances)
+      ? record.balances
+      : Array.isArray(record.items)
+        ? record.items
+        : Array.isArray(record.tokens)
+          ? record.tokens
+          : [];
+  return list.flatMap((item) => {
+    const row = item as Record<string, unknown>;
+    const assetId = String(row.assetId ?? row.token ?? row.asset ?? "");
+    if (!assetId) return [];
+    const token = tokens.find((entry) => entry.assetId === assetId);
+    const raw = String(row.balance ?? row.amount ?? row.available ?? "0");
+    return [{ assetId, raw, symbol: token?.symbol ?? assetId, decimals: token?.decimals ?? 18, blockchain: token?.blockchain ?? "" }];
+  });
+}
+
+export function formatUnits(raw: string, decimals: number) {
+  const value = BigInt(raw || "0");
+  const base = 10n ** BigInt(decimals);
+  const whole = value / base;
+  const fraction = value % base;
+  const trimmed = fraction.toString().padStart(decimals, "0").replace(/0+$/, "");
+  return trimmed ? `${whole}.${trimmed}` : whole.toString();
+}
+
+export function parseUnits(human: string, decimals: number) {
+  const cleaned = human.trim();
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) throw new Error("Enter a positive amount");
+  const [whole, fraction = ""] = cleaned.split(".");
+  if (fraction.length > decimals) throw new Error("Too many decimal places");
+  const padded = fraction.padEnd(decimals, "0");
+  return (BigInt(whole) * 10n ** BigInt(decimals) + BigInt(padded || "0")).toString();
+}
+
+export function isNativeToken(token: TokenInfo) {
+  const contract = token.contractAddress?.toLowerCase();
+  return !contract || contract === "0x0000000000000000000000000000000000000000";
+}
+
+export function bscTokens(tokens: TokenInfo[]) {
+  return tokens.filter((token) => token.blockchain.toLowerCase() === "bsc");
+}
+
+export function pocketTokens(tokens: TokenInfo[]) {
+  return tokens.filter((token) => token.blockchain.toLowerCase() !== "bsc");
+}
+
+export async function signIntent(args: {
+  depositAddress: string;
+  signer: `0x${string}`;
+  signMessageAsync: (args: { message: string }) => Promise<`0x${string}`>;
+}) {
+  const generated = (await apiPost("/api/intent/generate", {
+    signerId: args.signer,
+    depositAddress: args.depositAddress,
+  })) as { intent?: { standard?: string; payload?: unknown } };
+  if (generated.intent?.standard !== "erc191" || typeof generated.intent.payload !== "string") {
+    throw new Error("1Click did not return an erc191 string payload. Nothing was rewritten.");
+  }
+  const payload = generated.intent.payload;
+  const signatureHex = await args.signMessageAsync({ message: payload });
+  const normalized = normalizeErc191Signature(signatureHex);
+  const submitted = await apiPost("/api/intent/submit", {
+    signedData: { standard: "erc191", payload, signature: normalized.signature },
+  });
+  return { submitted, normalized, payload };
+}
+
+export async function pollStatus(depositAddress: string, depositMemo?: string) {
+  let latest: Record<string, unknown> | null = null;
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const query = new URLSearchParams({ depositAddress });
+    if (depositMemo) query.set("depositMemo", depositMemo);
+    latest = (await apiGet(`/api/status?${query.toString()}`)) as Record<string, unknown>;
+    const payload = latest.statusPayload as { status?: string } | undefined;
+    const status = payload?.status;
+    if (status && ["SUCCESS", "FAILED", "REFUNDED"].includes(status)) return latest;
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+  }
+  return latest;
+}
+
+export function quoteOf(payload: unknown): QuoteEnvelope | null {
+  const record = payload as { quote?: QuoteEnvelope };
+  return record.quote ?? null;
+}
+
+export function chainBadges(quote: QuoteEnvelope | null) {
+  return quote?.quote?.chainDepositAddresses ?? [];
+}
+
+export function hasBscBadge(quote: QuoteEnvelope | null) {
+  return chainBadges(quote).some((entry) => entry.blockchain === "bsc");
+}
