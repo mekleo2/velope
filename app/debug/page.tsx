@@ -86,7 +86,13 @@ export default function DebugPage() {
           </Primary>
           <Primary
             disabled={!address}
-            onClick={() => run("receive", () => apiPost("/api/receive", { account: address!.toLowerCase() }))}
+            onClick={() =>
+              run("receive", async () => {
+                const session = await ensureSession(address!.toLowerCase());
+                if (!session) throw new Error("Unlock first.");
+                return apiPost("/api/receive", { account: address!.toLowerCase() }, session);
+              })
+            }
           >
             Receive addresses
           </Primary>

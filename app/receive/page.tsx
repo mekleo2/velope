@@ -82,7 +82,9 @@ export default function ReceivePage() {
     setBusy(true);
     setError("");
     try {
-      const result = (await apiPost("/api/receive", { account })) as {
+      const session = await ensureSession(account);
+      if (!session) throw new Error("Unlock the pocket first.");
+      const result = (await apiPost("/api/receive", { account }, session)) as {
         verified?: boolean;
         quote?: QuoteEnvelope;
         message?: string;

@@ -1,5 +1,5 @@
 import { requireAccount } from "@/lib/server/addresses";
-import { jsonError, oneClick } from "@/lib/server/oneclick";
+import { bearerFrom, jsonError, oneClick } from "@/lib/server/oneclick";
 import { stripDepositSecrets, verifyQuoteSignature } from "@/lib/server/verify-quote";
 
 const RDA_DEADLINE = "2038-01-01T00:00:00.000Z";
@@ -40,7 +40,9 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as { account?: string };
     const account = requireAccount(body.account);
-    const existing = await oneClick("/v0/quotes?filter[swapType]=ANY_INPUT");
+    const bearer = bearerFrom(request);
+    if (!bearer) return Response.json({ message: "Unlock the pocket first." }, { status: 401 });
+    const existing = await oneClick("/v0/quotes?filter[swapType]=ANY_INPUT", { bearer });
     const match = collectQuotes(existing).find((entry) => matchesRda(entry, account));
     if (match) {
       const result = verifiedOrHidden(match);
@@ -49,6 +51,7 @@ export async function POST(request: Request) {
 
     const created = await oneClick("/v0/quote", {
       method: "POST",
+      bearer,
       body: JSON.stringify({
         dry: false,
         swapType: "ANY_INPUT",
