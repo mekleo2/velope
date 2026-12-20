@@ -33,8 +33,9 @@ export default function DebugPage() {
       setOutput(JSON.stringify(result, null, 2));
     } catch (reason) {
       const diag = reason && typeof reason === "object" && "diag" in reason ? (reason as { diag: unknown }).diag : null;
+      const body = reason instanceof ApiError ? reason.body : null;
       setError(messageFrom(reason));
-      setOutput(diag ? JSON.stringify(diag, null, 2) : "");
+      setOutput(JSON.stringify(diag ?? body ?? { message: messageFrom(reason) }, null, 2));
     }
   }
 
