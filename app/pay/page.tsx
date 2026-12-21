@@ -4,12 +4,14 @@ import { useEffect, useState } from "react";
 import { isAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { useAccount, useSendTransaction, useSignMessage, useWriteContract } from "wagmi";
+import { bsc as bscChain } from "wagmi/chains";
 import { MaskedLink } from "@/components/masked-link";
 import { CopyButton } from "@/components/feedback";
 import { QrFrame } from "@/components/qr-frame";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { bscToken, networkLabel } from "@/lib/client/invoice";
+import { formatWalletError } from "@/lib/client/wallet-error";
 import {
   formatDisplay,
   formatUnits,
@@ -124,24 +126,25 @@ function InvoiceScreen({ invoice }: { invoice: InvoicePayload }) {
     try {
       const value = exactBaseUnits(amount.trim(), payToken.decimals);
       const hash = isNativeToken(payToken)
-        ? await sendTransactionAsync({ to: invoice.address as `0x${string}`, value: BigInt(value), chainId: 56 })
+        ? await sendTransactionAsync({ chainId: bscChain.id, to: invoice.address as `0x${string}`, value: BigInt(value) })
         : await writeContractAsync({
+            chain: bscChain,
+            chainId: bscChain.id,
             abi: erc20Transfer,
             address: payToken.contractAddress as `0x${string}`,
             functionName: "transfer",
             args: [invoice.address as `0x${string}`, BigInt(value)],
-            chainId: 56,
           });
       setTxHash(hash);
     } catch (reason) {
-      setError(messageFrom(reason));
+      setError(formatWalletError(reason));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Shell>
+    <Shell audience="public">
       <Card title="Private invoice">
         {qr ? (
           <QrFrame svg={qr}>

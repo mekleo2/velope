@@ -20,9 +20,27 @@ const BLOCKED = /keplr|subwallet|compass|talisman|pelagus|razor|leap|cosmostatio
 
 type Announced = { name: string; rdns: string; icon?: string; provider: unknown };
 
-export function Shell({ children }: { children: React.ReactNode }) {
+export function Shell({ children, audience = "app" }: { children: React.ReactNode; audience?: "app" | "public" }) {
   const pathname = usePathname();
-  const showBalances = links.some(([href]) => href === pathname);
+  const showBalances = audience === "app" && links.some(([href]) => href === pathname);
+  if (audience === "public") {
+    return (
+      <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 pb-16 pt-5 sm:px-6">
+        <header className="flex items-center justify-between gap-3 border-b border-line pb-4">
+          <Link href="/" className="display text-3xl text-fg">
+            Velope
+          </Link>
+          <div className="flex items-center gap-3">
+            <Link href="/" className="text-sm text-muted">
+              Open the app
+            </Link>
+            <WalletButton />
+          </div>
+        </header>
+        <main className="mt-6 flex-1">{children}</main>
+      </div>
+    );
+  }
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 pb-16 pt-5 sm:px-6">
       <header className="flex flex-col gap-4 border-b border-line pb-4 sm:flex-row sm:items-end sm:justify-between">
@@ -39,7 +57,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
       </header>
       <nav className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {links.map(([href, label]) => {
-          const active = pathname === href;
+          const segments = pathname.split("/").filter(Boolean);
+          const target = href.split("/").filter(Boolean);
+          const active = segments.length === target.length && segments.every((part, index) => part === target[index]);
           return (
             <Link
               key={href}

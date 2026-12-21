@@ -27,7 +27,7 @@ export default function VerifyPage() {
   }
 
   return (
-    <Shell>
+    <Shell audience="public">
       <Card title="Check a payment receipt">
         <p className="text-sm text-muted">No wallet. Paste the JSON or drop the file. The check uses the 1Click signature and the live BSC transaction.</p>
         <textarea

@@ -1,14 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createPublicClient, createWalletClient, http, isAddress } from "viem";
+import { createPublicClient, createWalletClient, fallback, http, isAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiPost, messageFrom } from "@/lib/client/api";
 import { formatDisplay } from "@/lib/client/pocket";
+import { formatWalletError } from "@/lib/client/wallet-error";
 
-const transport = http("https://bsc-dataseed.bnbchain.org");
+const transport = fallback([
+  http("https://bsc-dataseed.bnbchain.org"),
+  http("https://bsc-dataseed1.defibit.io"),
+  http("https://bsc-dataseed1.ninicoin.io"),
+  http("https://bsc-rpc.publicnode.com"),
+]);
 
 export default function ClaimPage() {
   const [key, setKey] = useState("");
@@ -69,7 +75,7 @@ export default function ClaimPage() {
       setNote(`Sent. BSC tx ${hash}`);
       setBalance("0");
     } catch (reason) {
-      setError(messageFrom(reason));
+      setError(formatWalletError(reason));
     } finally {
       setBusy(false);
     }
@@ -77,7 +83,7 @@ export default function ClaimPage() {
 
   const empty = balance === "0";
   return (
-    <Shell>
+    <Shell audience="public">
       <Card title="Claim BNB">
         <p className="text-sm text-muted">The key stays in this page. It is not sent to Velope.</p>
         <Primary disabled={busy || !key} onClick={() => check()}>

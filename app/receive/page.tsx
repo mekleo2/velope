@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useAccount, useSendTransaction, useSignMessage, useWriteContract } from "wagmi";
+import { bsc as bscChain } from "wagmi/chains";
 import { CopyButton, RefreshButton } from "@/components/feedback";
 import { QrFrame } from "@/components/qr-frame";
 import { TokenCombobox } from "@/components/token-combobox";
@@ -9,6 +10,7 @@ import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/ki
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { signAuthPayload } from "@/lib/client/erc191";
 import { downloadInvoicePng, networkLabel } from "@/lib/client/invoice";
+import { formatWalletError } from "@/lib/client/wallet-error";
 import { chainBadges, hasBscBadge, isNativeToken, parseTokens, parseUnits, quoteOf } from "@/lib/client/pocket";
 import { encodeFragment, type InvoicePayload } from "@/lib/client/suite";
 import { readSession, readUnlockSignature, rememberUnlockSignature, writeSession } from "@/lib/client/session";
@@ -167,16 +169,17 @@ export default function ReceivePage() {
       if (!depositAddress) throw new Error("Verified quote did not include a deposit address.");
       const txHash = isNativeToken(token)
         ? await sendTransactionAsync({
+            chainId: bscChain.id,
             to: depositAddress as `0x${string}`,
             value: BigInt(smallest),
-            chainId: 56,
           })
         : await writeContractAsync({
+            chain: bscChain,
+            chainId: bscChain.id,
             abi: erc20Transfer,
             address: token.contractAddress as `0x${string}`,
             functionName: "transfer",
             args: [depositAddress as `0x${string}`, BigInt(smallest)],
-            chainId: 56,
           });
       await apiPost("/api/deposit", { txHash, depositAddress });
       const signature = readUnlockSignature();
@@ -197,7 +200,7 @@ export default function ReceivePage() {
       }
       setNote(`Deposit submitted. BSC tx ${txHash}. This self-shield remains visible on BSC.`);
     } catch (reason) {
-      setError(messageFrom(reason));
+      setError(formatWalletError(reason));
     } finally {
       setBusy(false);
     }
