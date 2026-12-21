@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { isAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { useAccount, useSendTransaction, useSignMessage, useWriteContract } from "wagmi";
-import { QuotePreview } from "@/components/quote-preview";
+import { MaskedLink } from "@/components/masked-link";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import {
@@ -21,6 +21,8 @@ import {
   type PocketBalance,
 } from "@/lib/client/pocket";
 import { readUnlockSignature } from "@/lib/client/session";
+import { QuotePreview } from "@/components/quote-preview";
+import { defaultWeights, splitAmounts } from "@/lib/client/split";
 import { bnbAmountForUsd, bnbToken, decodeFragment, exactBaseUnits, hygieneCheck, parseCsv, PAYOUT_CHAINS, tokensForChain, type InvoicePayload } from "@/lib/client/suite";
 import { listActivity, listContacts, saveActivity, saveCashLink } from "@/lib/client/vault";
 import type { ContactRecord, QuoteEnvelope, TokenInfo } from "@/lib/types";
@@ -133,6 +135,8 @@ function PayoutScreen() {
   const [csv, setCsv] = useState("");
   const [cashAmount, setCashAmount] = useState("");
   const [claimUrl, setClaimUrl] = useState("");
+  const [splitOn, setSplitOn] = useState(false);
+  const [weights, setWeights] = useState(defaultWeights(3));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [jobs, setJobs] = useState<Job[] | null>(null);
@@ -174,7 +178,6 @@ function PayoutScreen() {
     setRows([{ address: fresh, amount: "", memo: "Fresh operating wallet", state: "", }]);
     setGasUsd(3);
     setChain("bsc");
-    setClaimUrl(`${window.location.origin}/claim#${key}`);
     sessionStorage.setItem("velope.freshKey", key);
   }
 
@@ -270,7 +273,6 @@ function PayoutScreen() {
     try {
       const privateKey = generatePrivateKey();
       const payoutTo = privateKeyToAccount(privateKey).address;
-      setClaimUrl(`${window.location.origin}/claim#${privateKey}`);
       await prepare([
         {
           payoutTo,
@@ -299,6 +301,7 @@ function PayoutScreen() {
     setError("");
     try {
       const account = address.toLowerCase();
+      let fundedLink = "";
       for (const job of jobs) {
         const depositAddress = job.envelope?.quote?.depositAddress;
         if (!depositAddress) throw new Error("Verified quote did not include a deposit address.");
@@ -326,13 +329,17 @@ function PayoutScreen() {
             privateKey: job.privateKey,
           };
           await saveActivity(signature, account, record);
-          if (job.privateKey) await saveCashLink(signature, account, record);
+          if (job.privateKey) {
+            await saveCashLink(signature, account, record);
+            fundedLink = `${window.location.origin}/claim#${job.privateKey}`;
+          }
         }
         if (job.row >= 0) update(job.row, { state: payload?.status ?? "Submitted" });
       }
       setJobs(null);
       setRows([empty()]);
       setCashAmount("");
+      if (fundedLink) setClaimUrl(fundedLink);
       sessionStorage.removeItem("velope.freshKey");
       requestBalanceRefresh();
     } catch (reason) {
@@ -341,10 +348,6 @@ function PayoutScreen() {
       setBusy(false);
     }
   }
-
-  const share = claimUrl
-    ? `https://t.me/share/url?url=${encodeURIComponent(claimUrl)}`
-    : "";
 
   return (
     <Shell>
@@ -360,11 +363,6 @@ function PayoutScreen() {
             ))}
           </select>
         </Field>
-        {from ? (
-          <button type="button" className="text-sm text-accent" onClick={() => update(0, { amount: formatUnits(from.raw, from.decimals) })}>
-            Max
-          </button>
-        ) : null}
         <Field label="Recipient chain">
           <select className={inputClass} value={chain} onChange={(event) => setChain(event.target.value)}>
             {PAYOUT_CHAINS.map((entry) => (
@@ -380,10 +378,14 @@ function PayoutScreen() {
             ))}
           </select>
         </Field>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={exact} onChange={(event) => setExact(event.target.checked)} />
-          Exact recipient amount
-        </label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={`min-h-11 rounded-full border px-4 text-sm ${!exact ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setExact(false)}>
+            Spend this amount
+          </button>
+          <button type="button" className={`min-h-11 rounded-full border px-4 text-sm ${exact ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setExact(true)}>
+            Exact recipient amount
+          </button>
+        </div>
         <div className="flex flex-wrap gap-2 text-sm">
           <span>Include gas drop</span>
           {[0, 2, 3, 5].map((usd) => (
@@ -411,7 +413,14 @@ function PayoutScreen() {
               <input className={inputClass} value={row.address} onChange={(event) => update(index, { address: event.target.value })} placeholder="0x…" />
             </Field>
             <Field label="Amount">
-              <input className={`${inputClass} discreet`} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} />
+              <div className="flex gap-2">
+                <input className={`${inputClass} discreet`} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} />
+                {index === 0 && from ? (
+                  <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => update(0, { amount: formatUnits(from.raw, from.decimals) })}>
+                    Max
+                  </button>
+                ) : null}
+              </div>
             </Field>
             <Field label="Memo, stored only on this device">
               <input className={`${inputClass} discreet`} value={row.memo} onChange={(event) => update(index, { memo: event.target.value })} />
@@ -419,6 +428,35 @@ function PayoutScreen() {
             {row.state ? <Notice>{row.state}</Notice> : null}
           </div>
         ))}
+        <button type="button" className={`min-h-11 rounded-full border px-3 text-sm ${splitOn ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setSplitOn((value) => !value)}>
+          Split-entry
+        </button>
+        {splitOn ? (
+          <div className="grid gap-2 rounded-xl border border-line p-3">
+            <div className="flex flex-wrap gap-2">
+              {[2, 3, 4, 5].map((count) => (
+                <button key={count} type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => setWeights(defaultWeights(count))}>{count}</button>
+              ))}
+            </div>
+            {weights.map((weight, index) => (
+              <Field key={index} label={`Tranche ${index + 1} %`}>
+                <input className={inputClass} value={String(weight)} onChange={(event) => setWeights((current) => current.map((item, itemIndex) => (itemIndex === index ? Number(event.target.value) : item)))} />
+              </Field>
+            ))}
+            <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => {
+              try {
+                const decimals = exact ? dest?.decimals : from?.decimals;
+                if (!from || decimals === undefined || !rows[0]?.amount || !rows[0]?.address) throw new Error("Enter one recipient and an amount first.");
+                const parts = splitAmounts(rows[0].amount, weights, decimals);
+                setRows(parts.map((part) => ({ address: rows[0].address, amount: part, memo: rows[0].memo, state: "" })));
+              } catch (reason) {
+                setError(messageFrom(reason));
+              }
+            }}>
+              Apply split
+            </button>
+          </div>
+        ) : null}
         <div className="flex flex-wrap gap-2">
           <button type="button" className="min-h-11 rounded-full border border-line px-4" disabled={rows.length >= 10} onClick={() => setRows((current) => [...current, empty()])}>
             Add recipient
@@ -428,7 +466,10 @@ function PayoutScreen() {
         <Field label="Paste or upload CSV (max 10)">
           <textarea className="min-h-24 w-full rounded-xl border border-line bg-bg p-3 text-sm" placeholder="address,amount,memo" value={csv} onChange={(event) => setCsv(event.target.value)} />
         </Field>
-        <input type="file" accept=".csv,text/csv" onChange={(event) => event.target.files?.[0]?.text().then(setCsv)} />
+        <label className="inline-flex min-h-11 cursor-pointer items-center rounded-full border border-line bg-surface-2 px-4 text-sm">
+          Upload CSV
+          <input className="sr-only" type="file" accept=".csv,text/csv" onChange={(event) => event.target.files?.[0]?.text().then(setCsv)} />
+        </label>
         <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => {
           try { setRows(parseCsv(csv)); } catch (reason) { setError(messageFrom(reason)); }
         }}>
@@ -440,16 +481,7 @@ function PayoutScreen() {
             <input className={`${inputClass} discreet`} value={cashAmount} onChange={(event) => setCashAmount(event.target.value)} />
           </Field>
           <Primary disabled={!address || busy} onClick={reviewCash}>Review cash link</Primary>
-          {claimUrl ? (
-            <div className="grid gap-2">
-              <p className="break-all text-xs">{claimUrl}</p>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => navigator.clipboard.writeText(claimUrl)}>Copy</button>
-                <a className="min-h-11 rounded-full border border-line px-3 py-2 text-sm" href={share}>Telegram</a>
-                <a className="min-h-11 rounded-full border border-line px-3 py-2 text-sm" href={`https://wa.me/?text=${encodeURIComponent(claimUrl)}`}>WhatsApp</a>
-              </div>
-            </div>
-          ) : null}
+          {claimUrl ? <MaskedLink url={claimUrl} /> : <Notice>The claim link appears after the funding payout is submitted.</Notice>}
         </Card>
         {error ? <Notice tone="danger">{error}</Notice> : null}
       </Card>

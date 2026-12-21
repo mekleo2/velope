@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAccount, useSendTransaction, useSignMessage, useWriteContract } from "wagmi";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { signAuthPayload } from "@/lib/client/erc191";
 import { chainBadges, hasBscBadge, isNativeToken, parseTokens, parseUnits, quoteOf } from "@/lib/client/pocket";
 import { encodeFragment, type InvoicePayload } from "@/lib/client/suite";
-import { readUnlockSignature, rememberUnlockSignature, writeSession } from "@/lib/client/session";
+import { readSession, readUnlockSignature, rememberUnlockSignature, writeSession } from "@/lib/client/session";
 import { saveActivity } from "@/lib/client/vault";
 import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
 
@@ -45,6 +45,7 @@ export default function ReceivePage() {
   const [invoiceMemo, setInvoiceMemo] = useState("");
   const [invoiceLink, setInvoiceLink] = useState("");
   const [invoiceQr, setInvoiceQr] = useState("");
+  const autoLoaded = useRef(false);
 
   const account = address?.toLowerCase();
   const bsc = tokens.filter((token) => token.blockchain.toLowerCase() === "bsc");
@@ -56,6 +57,20 @@ export default function ReceivePage() {
       .then((payload) => setTokens(parseTokens(payload)))
       .catch((reason) => setError(messageFrom(reason)));
   }, []);
+
+  useEffect(() => {
+    if (!address) return;
+    const session = readSession();
+    if (session?.address === address.toLowerCase() && readUnlockSignature()) setUnlocked(true);
+  }, [address]);
+
+  useEffect(() => {
+    if (!unlocked || !account || autoLoaded.current) return;
+    autoLoaded.current = true;
+    void loadReceive();
+    // Load once when a stored session is already unlocked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unlocked, account]);
 
   async function unlock() {
     if (!address) return;
@@ -76,6 +91,7 @@ export default function ReceivePage() {
       });
       setUnlocked(true);
       setNote("Pocket unlocked. The signature stays in this browser session.");
+      autoLoaded.current = false;
     } catch (reason) {
       setError(messageFrom(reason));
     } finally {
@@ -184,9 +200,18 @@ export default function ReceivePage() {
   const evmNames = new Set(["eth", "ethereum", "base", "arb", "arbitrum", "bsc", "op", "optimism", "polygon", "pol", "avax", "scroll", "linea"]);
   const evmBadges = badges.filter((badge) => evmNames.has(badge.blockchain.toLowerCase()));
   const shared = evmBadges[0] ?? badges[0];
-  const sharedChains = shared
+  const chainRank = (name: string) => {
+    const normalized = name.toLowerCase();
+    if (normalized === "bsc" || normalized === "bnb") return 0;
+    if (normalized === "eth" || normalized === "ethereum") return 1;
+    if (normalized === "base") return 2;
+    if (normalized === "arb" || normalized === "arbitrum") return 3;
+    return 9;
+  };
+  const sharedChains = (shared
     ? badges.filter((badge) => badge.address.toLowerCase() === shared.address.toLowerCase())
-    : [];
+    : []
+  ).slice().sort((left, right) => chainRank(left.blockchain) - chainRank(right.blockchain) || left.blockchain.localeCompare(right.blockchain));
 
   useEffect(() => {
     if (!shared?.address) return;
@@ -243,14 +268,18 @@ export default function ReceivePage() {
   return (
     <Shell>
       <div className="grid gap-4">
+        {unlocked ? (
+          <p className="w-fit rounded-full border border-ok/40 bg-surface px-3 py-2 text-sm text-ok">Pocket unlocked</p>
+        ) : (
         <Card title="Unlock the pocket">
           <p className="text-sm text-muted">
             One off-chain signature proves this wallet owns the pocket. No BSC gas, and no NEAR wallet.
           </p>
           <Primary disabled={!address || busy} onClick={unlock}>
-            {unlocked ? "Unlocked" : "Sign to unlock"}
+            Sign to unlock
           </Primary>
         </Card>
+        )}
         <div className="flex gap-2">
           <button type="button" className={`min-h-11 rounded-full px-4 text-sm ${tab === "receive" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setTab("receive")}>
             Receive from others
@@ -260,14 +289,21 @@ export default function ReceivePage() {
           </button>
         </div>
         {tab === "receive" ? (
+        <>
         <Card title="Shared EVM Receive Address">
           <p className="text-sm text-muted">
             BSC · ETH · Base · Arbitrum · and every other EVM chain 1Click returns on this address.
             It is not labeled as only your BSC address.
           </p>
+          {shared ? (
+            <button type="button" className="text-sm text-muted" onClick={loadReceive}>
+              Refresh
+            </button>
+          ) : (
           <Primary disabled={!account || busy} onClick={loadReceive}>
             Load receive address
           </Primary>
+          )}
           {shared ? (
             <div className="grid gap-3 sm:grid-cols-[180px_1fr] sm:items-center">
               <div className="rounded-xl bg-fg p-2" dangerouslySetInnerHTML={{ __html: qr }} />
@@ -299,6 +335,8 @@ export default function ReceivePage() {
           {!bscListed && quote ? (
             <Notice>BSC was not in chainDepositAddresses. Inbound BSC funding uses a one-time quote, not a made-up badge.</Notice>
           ) : null}
+        </Card>
+        <Card title="Create Private Invoice Link">
           <Field label="Invoice token">
             <select className={inputClass} value={invoiceToken} onChange={(event) => setInvoiceToken(event.target.value)}>
               <option value="">Any</option>
@@ -333,6 +371,7 @@ export default function ReceivePage() {
             </div>
           ) : null}
         </Card>
+        </>
         ) : (
         <Card title="Self-shield from this wallet">
           <p className="text-sm text-muted">
