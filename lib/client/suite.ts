@@ -82,6 +82,8 @@ export type InvoicePayload = {
   memo: string;
   address: string;
   chains: string[];
+  network?: string;
+  blockchain?: string;
 };
 
 export function encodeFragment(value: unknown) {

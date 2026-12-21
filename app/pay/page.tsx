@@ -5,8 +5,10 @@ import { isAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { useAccount, useSendTransaction, useSignMessage, useWriteContract } from "wagmi";
 import { MaskedLink } from "@/components/masked-link";
+import { QrFrame } from "@/components/qr-frame";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
+import { bscToken, networkLabel } from "@/lib/client/invoice";
 import {
   formatDisplay,
   formatUnits,
@@ -68,52 +70,121 @@ function InvoiceScreen({ invoice }: { invoice: InvoicePayload }) {
   const { sendTransactionAsync } = useSendTransaction();
   const { writeContractAsync } = useWriteContract();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
+  const [choice, setChoice] = useState("");
+  const [amount, setAmount] = useState(invoice.amount);
+  const [qr, setQr] = useState("");
+  const [txHash, setTxHash] = useState("");
   const [error, setError] = useState("");
-  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
   useEffect(() => {
     apiGet("/api/tokens").then((payload) => setTokens(parseTokens(payload))).catch(() => undefined);
   }, []);
-  const token = tokens.find((entry) => entry.assetId === invoice.token);
+
+  useEffect(() => {
+    let active = true;
+    import("qrcode")
+      .then((QR) => QR.toString(invoice.address, { type: "svg", margin: 1, width: 220 }))
+      .then((svg) => {
+        if (active) setQr(svg);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [invoice.address]);
+
+  const named = tokens.find((token) => token.assetId === invoice.token);
+  const namedOnBsc = named?.blockchain.toLowerCase() === "bsc";
+  const needsChoice = !namedOnBsc;
+  const payToken = namedOnBsc ? named : bscToken(tokens, choice);
+  const network = invoice.network || (named ? networkLabel(named.blockchain) : networkLabel(invoice.chains[0] ?? "bsc"));
+  const symbol = named?.symbol || (invoice.symbol && !invoice.symbol.startsWith("nep141:") ? invoice.symbol : "Any token");
+
   async function pay() {
     if (!address || chainId !== 56 || !isAddress(invoice.address)) {
-      setError("Connect a BSC wallet to pay this invoice on BSC.");
+      setError("Connect a wallet on BSC Mainnet to pay this invoice.");
       return;
     }
+    if (!payToken) {
+      setError("Choose BNB, USDC, or USDT.");
+      return;
+    }
+    if (!isNativeToken(payToken) && !payToken.contractAddress) {
+      setError("That token has no BSC contract on the live token list.");
+      return;
+    }
+    if (!amount.trim()) {
+      setError("Enter the amount to send.");
+      return;
+    }
+    setBusy(true);
+    setError("");
     try {
-      if (!token || token.blockchain.toLowerCase() !== "bsc" || !invoice.amount) {
-        await navigator.clipboard.writeText(invoice.address);
-        setNote("Address copied. Send on the chain printed on the invoice.");
-        return;
-      }
-      const value = exactBaseUnits(invoice.amount, token.decimals);
-      const txHash = isNativeToken(token)
+      const value = exactBaseUnits(amount.trim(), payToken.decimals);
+      const hash = isNativeToken(payToken)
         ? await sendTransactionAsync({ to: invoice.address as `0x${string}`, value: BigInt(value), chainId: 56 })
         : await writeContractAsync({
             abi: erc20Transfer,
-            address: token.contractAddress as `0x${string}`,
+            address: payToken.contractAddress as `0x${string}`,
             functionName: "transfer",
             args: [invoice.address as `0x${string}`, BigInt(value)],
             chainId: 56,
           });
-      setNote(`Submitted ${txHash}. This direct payment is visible on BSC.`);
+      setTxHash(hash);
     } catch (reason) {
       setError(messageFrom(reason));
+    } finally {
+      setBusy(false);
     }
   }
+
   return (
     <Shell>
       <Card title="Private invoice">
-        <p className="discreet text-sm">{invoice.amount || "Open amount"} {invoice.symbol}</p>
-        {invoice.memo ? <p className="discreet text-sm text-muted">{invoice.memo}</p> : null}
-        <p className="text-sm text-muted">{invoice.chains.join(" · ")}</p>
-        <p className="break-all font-mono text-sm">{invoice.address}</p>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => navigator.clipboard.writeText(invoice.address)}>
-            Copy address
-          </button>
-          <Primary onClick={pay}>Pay from connected wallet</Primary>
+        {qr ? (
+          <QrFrame svg={qr}>
+            <p className="discreet text-2xl">{amount || "Open amount"} {symbol}</p>
+            <p className="text-sm text-muted">{symbol} · {network}</p>
+            {invoice.memo ? <p className="discreet max-w-md text-sm text-muted">{invoice.memo}</p> : null}
+            <p className="max-w-md break-all font-mono text-sm">{invoice.address}</p>
+            <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => navigator.clipboard.writeText(invoice.address)}>
+              Copy
+            </button>
+          </QrFrame>
+        ) : null}
+        <p className="text-center text-sm text-muted">Paying this address does not show the recipient's main wallet or pocket balance.</p>
+        {needsChoice ? (
+          <div className="flex flex-wrap justify-center gap-2">
+            {["BNB", "USDC", "USDT"].map((symbolName) => (
+              <button
+                key={symbolName}
+                type="button"
+                className={`min-h-11 rounded-full border px-3 text-sm ${choice === symbolName ? "border-accent bg-accent text-accent-ink" : "border-line"}`}
+                onClick={() => setChoice(symbolName)}
+              >
+                {symbolName}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {!invoice.amount ? (
+          <Field label="Amount">
+            <input className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+          </Field>
+        ) : null}
+        <div className="flex justify-center">
+          <Primary disabled={busy} onClick={pay}>Pay from connected wallet</Primary>
         </div>
-        {note ? <Notice tone="ok">{note}</Notice> : null}
+        {txHash ? (
+          <p className="text-center text-sm">
+            <span className="break-all font-mono text-xs">{txHash}</span>
+            <br />
+            <a className="text-accent" href={`https://bscscan.com/tx/${txHash}`} target="_blank" rel="noreferrer">
+              View on BscScan
+            </a>
+          </p>
+        ) : null}
         {error ? <Notice tone="danger">{error}</Notice> : null}
       </Card>
     </Shell>

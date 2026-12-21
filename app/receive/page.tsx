@@ -2,9 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useAccount, useSendTransaction, useSignMessage, useWriteContract } from "wagmi";
+import { QrFrame } from "@/components/qr-frame";
+import { TokenCombobox } from "@/components/token-combobox";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { signAuthPayload } from "@/lib/client/erc191";
+import { downloadInvoicePng, networkLabel } from "@/lib/client/invoice";
 import { chainBadges, hasBscBadge, isNativeToken, parseTokens, parseUnits, quoteOf } from "@/lib/client/pocket";
 import { encodeFragment, type InvoicePayload } from "@/lib/client/suite";
 import { readSession, readUnlockSignature, rememberUnlockSignature, writeSession } from "@/lib/client/session";
@@ -246,6 +249,8 @@ export default function ReceivePage() {
       memo: invoiceMemo.trim(),
       address: shared.address,
       chains: sharedChains.map((badge) => badge.blockchain),
+      network: token ? networkLabel(token.blockchain) : "Shared EVM",
+      blockchain: token?.blockchain ?? "",
     };
     const link = `${window.location.origin}/pay#${encodeFragment(payload)}`;
     setInvoiceLink(link);
@@ -253,16 +258,17 @@ export default function ReceivePage() {
     setInvoiceQr(await QR.toString(link, { type: "svg", margin: 1, width: 220 }));
   }
 
-  function downloadInvoiceCard() {
-    if (!invoiceQr) return;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="800"><rect width="100%" height="100%" fill="#1c2318"/><text x="40" y="70" fill="#f4f1e8" font-size="32" font-family="Georgia">Velope invoice</text><text x="40" y="110" fill="#b7b1a3" font-size="16">${invoiceAmount || "Open amount"} ${tokens.find((entry) => entry.assetId === invoiceToken)?.symbol ?? ""}</text><g transform="translate(40,140)">${invoiceQr.replace("<svg", "<svg")}</g></svg>`;
-    const blob = new Blob([svg], { type: "image/svg+xml" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "velope-invoice.svg";
-    link.click();
-    URL.revokeObjectURL(url);
+  async function downloadInvoiceCard() {
+    if (!invoiceLink || !shared) return;
+    const token = tokens.find((entry) => entry.assetId === invoiceToken);
+    await downloadInvoicePng({
+      link: invoiceLink,
+      amount: invoiceAmount.trim(),
+      symbol: token?.symbol ?? "Any token",
+      network: token ? networkLabel(token.blockchain) : "Shared EVM",
+      memo: invoiceMemo.trim(),
+      address: shared.address,
+    });
   }
 
   return (
@@ -296,27 +302,25 @@ export default function ReceivePage() {
             It is not labeled as only your BSC address.
           </p>
           {shared ? (
-            <button type="button" className="text-sm text-muted" onClick={loadReceive}>
-              Refresh
-            </button>
-          ) : (
-          <Primary disabled={!account || busy} onClick={loadReceive}>
-            Load receive address
-          </Primary>
-          )}
-          {shared ? (
-            <div className="grid gap-3 sm:grid-cols-[180px_1fr] sm:items-center">
-              <div className="rounded-xl bg-fg p-2" dangerouslySetInnerHTML={{ __html: qr }} />
-              <div>
-                <div className="break-all font-mono text-sm">{shared.address}</div>
-                <p className="mt-1 text-sm text-muted">{sharedChains.map((badge) => badge.blockchain.toUpperCase()).join(" · ") || "Shared EVM"}</p>
-                <button type="button" className="mt-2 min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => copy(shared.address)}>
+            <QrFrame svg={qr}>
+              <p className="max-w-md break-all font-mono text-sm">{shared.address}</p>
+              <p className="text-sm text-muted">{sharedChains.map((badge) => badge.blockchain.toUpperCase()).join(" · ") || "Shared EVM"}</p>
+              <div className="flex flex-wrap justify-center gap-2">
+                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => copy(shared.address)}>
                   Copy
                 </button>
+                <button type="button" className="min-h-11 px-3 text-sm text-muted" onClick={loadReceive}>
+                  Refresh
+                </button>
               </div>
-            </div>
+            </QrFrame>
           ) : (
-            <Notice>No chain badges yet. If BSC is absent after loading, use Self-shield.</Notice>
+            <>
+              <Primary disabled={!account || busy} onClick={loadReceive}>
+                Load receive address
+              </Primary>
+              <Notice>No chain badges yet. If BSC is absent after loading, use Self-shield.</Notice>
+            </>
           )}
           {badges.length > 0 ? (
             <details className="rounded-xl border border-line p-3">
@@ -338,14 +342,7 @@ export default function ReceivePage() {
         </Card>
         <Card title="Create Private Invoice Link">
           <Field label="Invoice token">
-            <select className={inputClass} value={invoiceToken} onChange={(event) => setInvoiceToken(event.target.value)}>
-              <option value="">Any</option>
-              {tokens.map((token) => (
-                <option key={token.assetId} value={token.assetId}>
-                  {token.symbol} · {token.blockchain}
-                </option>
-              ))}
-            </select>
+            <TokenCombobox tokens={tokens} value={invoiceToken} onChange={setInvoiceToken} />
           </Field>
           <Field label="Exact amount, optional">
             <input className={inputClass} value={invoiceAmount} onChange={(event) => setInvoiceAmount(event.target.value)} />
@@ -357,10 +354,9 @@ export default function ReceivePage() {
             Create Private Invoice Link
           </Primary>
           {invoiceLink ? (
-            <div className="grid gap-2">
-              <div className="rounded-xl bg-fg p-2" dangerouslySetInnerHTML={{ __html: invoiceQr }} />
-              <p className="break-all text-xs">{invoiceLink}</p>
-              <div className="flex flex-wrap gap-2">
+            <QrFrame svg={invoiceQr}>
+              <p className="max-w-md break-all text-xs">{invoiceLink}</p>
+              <div className="flex flex-wrap justify-center gap-2">
                 <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => copy(invoiceLink)}>
                   Copy link
                 </button>
@@ -368,7 +364,7 @@ export default function ReceivePage() {
                   Download QR card
                 </button>
               </div>
-            </div>
+            </QrFrame>
           ) : null}
         </Card>
         </>
