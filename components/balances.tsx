@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useAccount } from "wagmi";
-import { Notice, Primary } from "@/components/kit";
+import { Notice } from "@/components/kit";
+import { RefreshButton } from "@/components/feedback";
 import { apiGet, ensureSession, messageFrom } from "@/lib/client/api";
 import { formatDisplay, parseBalances, parseTokens, BALANCE_REFRESH } from "@/lib/client/pocket";
 
@@ -10,11 +11,9 @@ export function PocketBalances() {
   const { address } = useAccount();
   const [lines, setLines] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
 
   async function load() {
-    if (!address) return;
-    setBusy(true);
+    if (!address) throw new Error("Connect a wallet first.");
     setError("");
     try {
       const session = await ensureSession(address.toLowerCase());
@@ -31,16 +30,16 @@ export function PocketBalances() {
       );
     } catch (reason) {
       setLines([]);
-      setError(messageFrom(reason));
-    } finally {
-      setBusy(false);
+      const message = messageFrom(reason);
+      setError(message);
+      throw new Error(message);
     }
   }
 
   useEffect(() => {
-    if (address) void load();
+    if (address) void load().catch(() => undefined);
     function onRefresh() {
-      if (address) void load();
+      if (address) void load().catch(() => undefined);
     }
     window.addEventListener(BALANCE_REFRESH, onRefresh);
     return () => window.removeEventListener(BALANCE_REFRESH, onRefresh);
@@ -51,9 +50,7 @@ export function PocketBalances() {
     <div className="rounded-card border border-line bg-surface-2 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="display text-xl">Pocket balances</h2>
-        <Primary disabled={!address || busy} onClick={load}>
-          Refresh
-        </Primary>
+        <RefreshButton onRefresh={load} />
       </div>
       <ul className="mt-3 space-y-1 text-sm">
         {lines.map((line) => (

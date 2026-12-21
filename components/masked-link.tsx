@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CopyButton } from "@/components/feedback";
 
 export function maskClaimUrl(url: string) {
   const [base, hash = ""] = url.split("#");
@@ -17,9 +18,7 @@ export function MaskedLink({ url }: { url: string }) {
         <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => setShown((value) => !value)}>
           {shown ? "Hide" : "Reveal"}
         </button>
-        <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => navigator.clipboard.writeText(url)}>
-          Copy
-        </button>
+        <CopyButton value={url} />
         <a className="min-h-11 rounded-full border border-line px-3 py-2 text-sm" href={`https://t.me/share/url?url=${encodeURIComponent(url)}`}>
           Telegram
         </a>

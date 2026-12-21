@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useAccount, useSendTransaction, useSignMessage, useWriteContract } from "wagmi";
+import { CopyButton, RefreshButton } from "@/components/feedback";
 import { QrFrame } from "@/components/qr-frame";
 import { TokenCombobox } from "@/components/token-combobox";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
@@ -70,7 +71,7 @@ export default function ReceivePage() {
   useEffect(() => {
     if (!unlocked || !account || autoLoaded.current) return;
     autoLoaded.current = true;
-    void loadReceive();
+    void loadReceive().catch(() => undefined);
     // Load once when a stored session is already unlocked.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unlocked, account]);
@@ -103,7 +104,7 @@ export default function ReceivePage() {
   }
 
   async function loadReceive() {
-    if (!account) return;
+    if (!account) throw new Error("Unlock the pocket first.");
     setBusy(true);
     setError("");
     try {
@@ -116,8 +117,9 @@ export default function ReceivePage() {
       };
       if (!result.verified || !result.quote) {
         setQuote(null);
-        setError(result.message || "The receive quote was not verified, so no address is shown.");
-        return;
+        const message = result.message || "The receive quote was not verified, so no address is shown.";
+        setError(message);
+        throw new Error(message);
       }
       setQuote(result.quote);
       setNote(
@@ -126,7 +128,9 @@ export default function ReceivePage() {
           : "No BSC badge was returned. Use a one-time self-shield below for BSC. Do not invent a BSC address.",
       );
     } catch (reason) {
-      setError(messageFrom(reason));
+      const message = messageFrom(reason);
+      setError(message);
+      throw new Error(message);
     } finally {
       setBusy(false);
     }
@@ -230,11 +234,6 @@ export default function ReceivePage() {
     };
   }, [shared?.address]);
 
-  async function copy(value: string) {
-    await navigator.clipboard.writeText(value);
-    setNote("Copied.");
-  }
-
   async function createInvoice() {
     if (!shared) {
       setError("Load the shared receive address first.");
@@ -306,17 +305,13 @@ export default function ReceivePage() {
               <p className="max-w-md break-all font-mono text-sm">{shared.address}</p>
               <p className="text-sm text-muted">{sharedChains.map((badge) => badge.blockchain.toUpperCase()).join(" · ") || "Shared EVM"}</p>
               <div className="flex flex-wrap justify-center gap-2">
-                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => copy(shared.address)}>
-                  Copy
-                </button>
-                <button type="button" className="min-h-11 px-3 text-sm text-muted" onClick={loadReceive}>
-                  Refresh
-                </button>
+                <CopyButton value={shared.address} />
+                <RefreshButton onRefresh={loadReceive} />
               </div>
             </QrFrame>
           ) : (
             <>
-              <Primary disabled={!account || busy} onClick={loadReceive}>
+              <Primary disabled={!account || busy} onClick={() => void loadReceive().catch(() => undefined)}>
                 Load receive address
               </Primary>
               <Notice>No chain badges yet. If BSC is absent after loading, use Self-shield.</Notice>
@@ -357,9 +352,7 @@ export default function ReceivePage() {
             <QrFrame svg={invoiceQr}>
               <p className="max-w-md break-all text-xs">{invoiceLink}</p>
               <div className="flex flex-wrap justify-center gap-2">
-                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => copy(invoiceLink)}>
-                  Copy link
-                </button>
+                <CopyButton value={invoiceLink}>Copy link</CopyButton>
                 <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={downloadInvoiceCard}>
                   Download QR card
                 </button>

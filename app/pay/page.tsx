@@ -5,6 +5,7 @@ import { isAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { useAccount, useSendTransaction, useSignMessage, useWriteContract } from "wagmi";
 import { MaskedLink } from "@/components/masked-link";
+import { CopyButton } from "@/components/feedback";
 import { QrFrame } from "@/components/qr-frame";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
@@ -148,9 +149,7 @@ function InvoiceScreen({ invoice }: { invoice: InvoicePayload }) {
             <p className="text-sm text-muted">{symbol} · {network}</p>
             {invoice.memo ? <p className="discreet max-w-md text-sm text-muted">{invoice.memo}</p> : null}
             <p className="max-w-md break-all font-mono text-sm">{invoice.address}</p>
-            <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => navigator.clipboard.writeText(invoice.address)}>
-              Copy
-            </button>
+            <CopyButton value={invoice.address} />
           </QrFrame>
         ) : null}
         <p className="text-center text-sm text-muted">Paying this address does not show the recipient's main wallet or pocket balance.</p>
