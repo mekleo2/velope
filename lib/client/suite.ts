@@ -74,6 +74,12 @@ export function feeLine(fromSymbol: string, toSymbol: string) {
   return "Partner fee 0.20% (20 bps). Velope adds 0% during beta.";
 }
 
+export function feeSummary(fromSymbol: string, toSymbol: string) {
+  const same = fromSymbol.toUpperCase() === toSymbol.toUpperCase();
+  const stable = STABLES.has(fromSymbol.toUpperCase()) && STABLES.has(toSymbol.toUpperCase());
+  return `Partner fee: ${same || stable ? "0.01% (1 bp)" : "0.20% (20 bps)"} · Velope fee: 0%`;
+}
+
 export type InvoicePayload = {
   kind: "invoice";
   token: string;

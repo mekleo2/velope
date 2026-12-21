@@ -43,6 +43,14 @@ export function parseBalances(payload: unknown, tokens: TokenInfo[]): PocketBala
   });
 }
 
+export function formatPretty(value: string) {
+  const cleaned = value.trim();
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) return cleaned;
+  const [whole, fraction = ""] = cleaned.split(".");
+  const cut = fraction.slice(0, 6).replace(/0+$/, "");
+  return cut ? `${whole}.${cut}` : whole;
+}
+
 export function formatDisplay(raw: string, decimals: number) {
   const full = formatUnits(raw, decimals);
   if (!full.includes(".")) return full;

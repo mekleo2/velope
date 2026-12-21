@@ -36,6 +36,34 @@ export function bscToken(tokens: TokenInfo[], symbol: string) {
   return invoiceTokens(tokens).find((token) => token.symbol.toUpperCase() === symbol && token.blockchain.toLowerCase() === "bsc") ?? null;
 }
 
+const SWAP_MAJORS = ["ETH", "WETH", "BTC", "WBTC", "SOL", "ZEC", "NEAR", "USDC", "USDT"];
+const SWAP_CHAINS = new Set(["eth", "ethereum", "base", "arb", "arbitrum", "sol", "solana", "zec", "zcash", "near", "btc"]);
+
+function swapRank(token: TokenInfo) {
+  const symbol = token.symbol.toUpperCase();
+  const chain = token.blockchain.toLowerCase();
+  if (symbol === "BNB" && chain === "bsc") return 0;
+  if (symbol === "USDT" && chain === "bsc") return 1;
+  if (symbol === "USDC" && chain === "bsc") return 2;
+  if (chain === "bsc") return 10;
+  const major = SWAP_MAJORS.indexOf(symbol);
+  if (major >= 0 && SWAP_CHAINS.has(chain)) return 20 + major;
+  if (major >= 0) return 40 + major;
+  return 80;
+}
+
+export function swapTokens(tokens: TokenInfo[], exclude = "") {
+  return invoiceTokens(tokens)
+    .filter((token) => token.assetId !== exclude)
+    .slice()
+    .sort((left, right) => swapRank(left) - swapRank(right) || left.symbol.localeCompare(right.symbol) || left.blockchain.localeCompare(right.blockchain));
+}
+
+export function findSwapToken(tokens: TokenInfo[], symbol: string, chains: string[] = []) {
+  const matches = swapTokens(tokens).filter((token) => token.symbol.toUpperCase() === symbol);
+  return matches.find((token) => chains.includes(token.blockchain.toLowerCase())) ?? matches[0] ?? null;
+}
+
 function roundRect(context: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) {
   context.beginPath();
   context.moveTo(x + radius, y);

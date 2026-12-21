@@ -2,30 +2,54 @@
 
 import { useMemo, useState } from "react";
 import { inputClass } from "@/components/kit";
-import { bscToken, invoiceTokens } from "@/lib/client/invoice";
+import { bscToken, findSwapToken, invoiceTokens, swapTokens } from "@/lib/client/invoice";
 import type { TokenInfo } from "@/lib/types";
 
 export function TokenCombobox({
   tokens,
   value,
   onChange,
+  variant = "invoice",
+  exclude = "",
 }: {
   tokens: TokenInfo[];
   value: string;
   onChange: (assetId: string) => void;
+  variant?: "invoice" | "destination";
+  exclude?: string;
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
-  const sorted = useMemo(() => invoiceTokens(tokens), [tokens]);
+  const sorted = useMemo(
+    () => (variant === "destination" ? swapTokens(tokens, exclude) : invoiceTokens(tokens)),
+    [exclude, tokens, variant],
+  );
   const selected = sorted.find((token) => token.assetId === value) ?? null;
   const needle = query.trim().toLowerCase();
-  const filtered = sorted.filter((token) => !needle || `${token.symbol} ${token.blockchain}`.toLowerCase().includes(needle)).slice(0, 40);
-  const pills = [
-    { label: "Any", id: "" },
-    { label: "USDC (BSC)", id: bscToken(tokens, "USDC")?.assetId },
-    { label: "USDT (BSC)", id: bscToken(tokens, "USDT")?.assetId },
-    { label: "BNB (BSC)", id: bscToken(tokens, "BNB")?.assetId },
-  ];
+  const filtered = sorted
+    .filter((token) => {
+      if (!needle) return true;
+      const chain = token.blockchain.toLowerCase();
+      const alias = chain === "ethereum" ? "eth" : chain === "arbitrum" ? "arb" : chain === "solana" ? "sol" : chain === "zcash" ? "zec" : "";
+      return `${token.symbol} ${token.blockchain} ${alias}`.toLowerCase().includes(needle);
+    })
+    .slice(0, 60);
+  const pills =
+    variant === "destination"
+      ? [
+          { label: "BNB (BSC)", id: findSwapToken(tokens, "BNB", ["bsc"])?.assetId },
+          { label: "USDT (BSC)", id: findSwapToken(tokens, "USDT", ["bsc"])?.assetId },
+          { label: "USDC (BSC)", id: findSwapToken(tokens, "USDC", ["bsc"])?.assetId },
+          { label: "ETH", id: findSwapToken(tokens, "ETH", ["eth", "ethereum"])?.assetId },
+          { label: "SOL", id: findSwapToken(tokens, "SOL", ["sol", "solana"])?.assetId },
+          { label: "BTC", id: findSwapToken(tokens, "BTC", ["btc", "bitcoin"])?.assetId },
+        ]
+      : [
+          { label: "Any", id: "" },
+          { label: "USDC (BSC)", id: bscToken(tokens, "USDC")?.assetId },
+          { label: "USDT (BSC)", id: bscToken(tokens, "USDT")?.assetId },
+          { label: "BNB (BSC)", id: bscToken(tokens, "BNB")?.assetId },
+        ];
 
   function choose(assetId: string) {
     onChange(assetId);
@@ -40,7 +64,7 @@ export function TokenCombobox({
           <button
             key={pill.label}
             type="button"
-            disabled={pill.id === undefined}
+            disabled={pill.id === undefined || pill.id === exclude}
             onClick={() => pill.id !== undefined && choose(pill.id)}
             className={`min-h-11 rounded-full border px-3 text-sm disabled:opacity-40 ${
               pill.id !== undefined && value === pill.id ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface-2"
@@ -53,7 +77,7 @@ export function TokenCombobox({
       <div className="relative">
         <input
           className={inputClass}
-          value={open ? query : selected ? `${selected.symbol} · ${selected.blockchain}` : "Any"}
+          value={open ? query : selected ? `${selected.symbol} · ${selected.blockchain}` : variant === "invoice" ? "Any" : ""}
           placeholder="Search symbol or chain"
           onFocus={() => {
             setOpen(true);
@@ -64,11 +88,13 @@ export function TokenCombobox({
         />
         {open ? (
           <ul className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-line bg-surface p-1">
+            {variant === "invoice" ? (
             <li>
               <button type="button" className="min-h-11 w-full rounded-lg px-3 text-left text-sm" onMouseDown={() => choose("")}>
                 Any
               </button>
             </li>
+          ) : null}
             {filtered.map((token) => (
               <li key={token.assetId}>
                 <button type="button" className="min-h-11 w-full rounded-lg px-3 text-left text-sm" onMouseDown={() => choose(token.assetId)}>

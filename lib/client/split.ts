@@ -1,4 +1,4 @@
-import { formatUnits, parseUnits } from "@/lib/client/pocket";
+import { formatDisplay, formatUnits, parseUnits } from "@/lib/client/pocket";
 
 export function defaultWeights(count: number) {
   const table: Record<number, number[]> = {
@@ -8,6 +8,25 @@ export function defaultWeights(count: number) {
     5: [11, 17, 21, 24, 27],
   };
   return table[count] ?? [100];
+}
+
+export function tranchePreviews(totalHuman: string, weights: number[], decimals: number) {
+  if (!/^\d+(\.\d+)?$/.test(totalHuman.trim())) return weights.map(() => "");
+  try {
+    const total = BigInt(parseUnits(totalHuman.trim(), decimals));
+    const scaled = weights.map((weight) => BigInt(Math.max(0, Math.round(weight * 100))));
+    const scaleSum = scaled.reduce((sum, weight) => sum + weight, 0n);
+    if (scaleSum === 0n) return weights.map(() => "");
+    let used = 0n;
+    return scaled.map((weight, index) => {
+      const piece = index === scaled.length - 1 ? total - used : (total * weight) / scaleSum;
+      const safe = piece > 0n ? piece : 0n;
+      used += safe;
+      return formatDisplay(safe.toString(), decimals);
+    });
+  } catch {
+    return weights.map(() => "");
+  }
 }
 
 export function splitAmounts(totalHuman: string, weights: number[], decimals: number) {

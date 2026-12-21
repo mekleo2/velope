@@ -2,14 +2,24 @@
 
 import { useState } from "react";
 import { Primary } from "@/components/kit";
-import { feeLine } from "@/lib/client/suite";
+import { formatDisplay, formatPretty } from "@/lib/client/pocket";
+import { feeSummary } from "@/lib/client/suite";
 import type { QuoteEnvelope } from "@/lib/types";
+
+function shown(value: string | undefined, decimals?: number) {
+  if (!value) return "";
+  if (/^\d+$/.test(value) && typeof decimals === "number") return formatDisplay(value, decimals);
+  return formatPretty(value);
+}
 
 export function QuotePreview({
   fromSymbol,
   toSymbol,
   quote,
   hygiene,
+  spendAmount,
+  fromDecimals,
+  toDecimals,
   onCancel,
   onConfirm,
   busy,
@@ -18,26 +28,52 @@ export function QuotePreview({
   toSymbol: string;
   quote: QuoteEnvelope | null;
   hygiene?: { level: "ok" | "warn"; text: string };
+  spendAmount?: string;
+  fromDecimals?: number;
+  toDecimals?: number;
   onCancel: () => void;
   onConfirm: () => void;
   busy: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const spend = shown(spendAmount || quote?.quote?.amountInFormatted || quote?.quote?.amountIn, fromDecimals);
+  const estimated = shown(quote?.quote?.amountOutFormatted || quote?.quote?.amountOut, toDecimals);
+  const minimum = shown(quote?.quote?.minAmountOut, toDecimals);
   return (
-    <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/60 p-4 sm:items-center">
-      <div className="w-full max-w-lg rounded-card border border-line bg-surface p-4">
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" onClick={onCancel}>
+      <div className="w-full max-w-lg rounded-card border border-line bg-surface p-4" onClick={(event) => event.stopPropagation()}>
         <h2 className="display text-2xl">Review before signing</h2>
-        <p className="mt-2 text-sm">{feeLine(fromSymbol, toSymbol)}</p>
-        <p className="text-sm text-muted">
-          Estimated out {quote?.quote?.amountOutFormatted ?? quote?.quote?.minAmountOut ?? "from the signed quote"}. Refunds
-          return to the pocket (CONFIDENTIAL_INTENTS), not to the connected wallet.
-        </p>
-        {hygiene ? <p className={`text-sm ${hygiene.level === "warn" ? "text-accent" : "text-ok"}`}>{hygiene.text}</p> : null}
-        <button type="button" className="text-sm text-accent" onClick={() => setOpen((value) => !value)}>
-          {open ? "Hide trust note" : "Trust and compliance"}
+        <dl className="mt-3 grid gap-2 text-sm">
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted">You spend</dt>
+            <dd className="discreet text-right">{spend ? `${spend} ${fromSymbol}` : fromSymbol}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted">Estimated receive</dt>
+            <dd className="discreet text-right">{estimated ? `~${estimated} ${toSymbol}` : toSymbol}</dd>
+          </div>
+          {minimum ? (
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted">Minimum receive</dt>
+              <dd className="discreet text-right">{minimum} {toSymbol}</dd>
+            </div>
+          ) : null}
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted">Fees</dt>
+            <dd className="text-right">{feeSummary(fromSymbol, toSymbol)}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted">Refunds</dt>
+            <dd className="text-right">Return to pocket (CONFIDENTIAL_INTENTS)</dd>
+          </div>
+        </dl>
+        {hygiene ? <p className={`mt-2 text-sm ${hygiene.level === "warn" ? "text-accent" : "text-ok"}`}>{hygiene.text}</p> : null}
+        <button type="button" className="mt-3 flex items-center gap-2 text-sm text-accent" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
+          <span className={`inline-block transition ${open ? "rotate-90" : ""}`}>▸</span>
+          Trust and compliance
         </button>
         {open ? (
-          <p className="text-sm text-muted">
+          <p className="mt-2 text-sm text-muted">
             Confidential balances run in a permissioned validator and TEE model. Ingress can be screened before it
             enters the pocket. A payout on BSC is public. Velope does not claim the public chain is hidden, and a
             receipt is exported only when you choose.

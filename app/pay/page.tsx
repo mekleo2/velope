@@ -27,7 +27,7 @@ import {
 } from "@/lib/client/pocket";
 import { readUnlockSignature } from "@/lib/client/session";
 import { QuotePreview } from "@/components/quote-preview";
-import { defaultWeights, splitAmounts } from "@/lib/client/split";
+import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
 import { bnbAmountForUsd, bnbToken, decodeFragment, exactBaseUnits, hygieneCheck, parseCsv, PAYOUT_CHAINS, tokensForChain, type InvoicePayload } from "@/lib/client/suite";
 import { listActivity, listContacts, saveActivity, saveCashLink } from "@/lib/client/vault";
 import type { ContactRecord, QuoteEnvelope, TokenInfo } from "@/lib/types";
@@ -459,13 +459,15 @@ function PayoutScreen() {
             Exact recipient amount
           </button>
         </div>
-        <div className="flex flex-wrap gap-2 text-sm">
-          <span>Include gas drop</span>
+        <div className="grid gap-2">
+          <span className="text-sm text-muted">Include gas drop</span>
+          <div className="flex flex-wrap gap-2 text-sm">
           {[0, 2, 3, 5].map((usd) => (
             <button key={usd} type="button" className={`min-h-11 rounded-full border px-3 ${gasUsd === usd ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setGasUsd(usd as 0 | 2 | 3 | 5)}>
               {usd === 0 ? "Off" : `$${usd} BNB`}
             </button>
           ))}
+          </div>
         </div>
         <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={fundFresh}>
           Fund fresh operating wallet
@@ -505,17 +507,28 @@ function PayoutScreen() {
           Split-entry
         </button>
         {splitOn ? (
-          <div className="grid gap-2 rounded-xl border border-line p-3">
-            <div className="flex flex-wrap gap-2">
+          <div className="grid gap-3 rounded-xl border border-line p-3">
+            <div className="flex flex-wrap items-center gap-2">
               {[2, 3, 4, 5].map((count) => (
-                <button key={count} type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => setWeights(defaultWeights(count))}>{count}</button>
+                <button key={count} type="button" className={`min-h-11 rounded-full border px-3 text-sm ${weights.length === count ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setWeights(defaultWeights(count))}>{count}</button>
               ))}
+              <span className={`rounded-full px-3 py-2 text-sm ${Math.abs(weights.reduce((sum, weight) => sum + weight, 0) - 100) <= 0.05 ? "border border-ok text-ok" : "bg-accent text-accent-ink"}`}>
+                Total: {weights.reduce((sum, weight) => sum + weight, 0)}%
+              </span>
             </div>
-            {weights.map((weight, index) => (
-              <Field key={index} label={`Tranche ${index + 1} %`}>
-                <input className={inputClass} value={String(weight)} onChange={(event) => setWeights((current) => current.map((item, itemIndex) => (itemIndex === index ? Number(event.target.value) : item)))} />
-              </Field>
-            ))}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+            {weights.map((weight, index) => {
+              const decimals = exact ? dest?.decimals : from?.decimals;
+              const preview = decimals !== undefined && rows[0]?.amount ? tranchePreviews(rows[0].amount, weights, decimals)[index] : "";
+              return (
+              <label key={index} className="text-xs text-muted">
+                {index + 1}
+                <input className={`${inputClass} mt-1`} value={String(weight)} onChange={(event) => setWeights((current) => current.map((item, itemIndex) => (itemIndex === index ? Number(event.target.value) : item)))} />
+                <span className="mt-1 block discreet">{preview ? `≈ ${preview} ${exact ? dest?.symbol ?? "" : from?.symbol ?? ""}` : "—"}</span>
+              </label>
+              );
+            })}
+            </div>
             <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => {
               try {
                 const decimals = exact ? dest?.decimals : from?.decimals;
@@ -562,6 +575,9 @@ function PayoutScreen() {
         <QuotePreview
           fromSymbol={jobs[0]?.fromSymbol ?? ""}
           toSymbol={jobs[0]?.toSymbol ?? ""}
+          spendAmount={jobs[0]?.amount}
+          fromDecimals={from?.decimals}
+          toDecimals={dest?.decimals}
           quote={jobs[0]?.envelope ?? null}
           hygiene={hygiene ?? undefined}
           busy={busy}

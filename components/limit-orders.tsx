@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useAccount, useSignMessage } from "wagmi";
+import { TokenCombobox } from "@/components/token-combobox";
 import { Field, Notice, Primary, inputClass } from "@/components/kit";
 import { ApiError, apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { formatDisplay, parseTokens, parseUnits, signIntent } from "@/lib/client/pocket";
@@ -181,20 +182,10 @@ export function LimitOrders() {
         ))}
       </div>
       <Field label="Base asset">
-        <select className={inputClass} value={baseId} onChange={(event) => setBaseId(event.target.value)}>
-          <option value="">Choose</option>
-          {tokens.map((token) => (
-            <option key={token.assetId} value={token.assetId}>{token.symbol} · {token.blockchain}</option>
-          ))}
-        </select>
+        <TokenCombobox variant="destination" tokens={tokens} value={baseId} onChange={setBaseId} />
       </Field>
       <Field label="Quote asset">
-        <select className={inputClass} value={quoteId} onChange={(event) => setQuoteId(event.target.value)}>
-          <option value="">Choose</option>
-          {tokens.filter((token) => token.assetId !== baseId).map((token) => (
-            <option key={token.assetId} value={token.assetId}>{token.symbol} · {token.blockchain}</option>
-          ))}
-        </select>
+        <TokenCombobox variant="destination" tokens={tokens} value={quoteId} exclude={baseId} onChange={setQuoteId} />
       </Field>
       <Field label="Target price (quote per 1 base)">
         <input className={inputClass} value={price} onChange={(event) => setPrice(event.target.value)} placeholder="1.00" />
