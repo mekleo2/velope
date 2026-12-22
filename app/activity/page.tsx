@@ -142,7 +142,8 @@ export default function ActivityPage() {
       amount: shownAmount(record.amount),
       symbol: record.symbol,
       bscTxHash: record.txHash ?? null,
-      signedStatus: record.statusPayload ?? record.signedQuote ?? null,
+      signedQuote: record.signedQuote ?? null,
+      signedStatus: record.statusPayload ?? null,
     };
     downloadBlob(new Blob([JSON.stringify(body, null, 2)], { type: "application/json" }), "payment-receipt.json");
     downloadBlob(
