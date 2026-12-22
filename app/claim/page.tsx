@@ -16,6 +16,15 @@ const transport = fallback([
   http("https://bsc-rpc.publicnode.com"),
 ]);
 
+function claimError(reason: unknown) {
+  const raw = formatWalletError(reason);
+  const blob = `${raw} ${reason instanceof Error ? reason.message : ""}`.toLowerCase();
+  if (/insufficient|not enough bnb|gas required exceeds|exceeds the balance|exceeds balance/.test(blob)) {
+    return "Not enough BNB in this cash link to cover BSC network gas.";
+  }
+  return raw.replace("in the connected wallet", "in this cash link");
+}
+
 export default function ClaimPage() {
   const [key, setKey] = useState("");
   const [balance, setBalance] = useState<string | null>(null);
@@ -23,6 +32,7 @@ export default function ClaimPage() {
   const [to, setTo] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [txHash, setTxHash] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -50,32 +60,54 @@ export default function ClaimPage() {
   }
 
   async function sweep() {
-    if (!isAddress(to) || !key) {
-      setError("Enter the BSC address that should receive the BNB.");
+    const destination = to.trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(key)) {
+      setError("This claim link has no key in the fragment.");
+      return;
+    }
+    if (!isAddress(destination)) {
+      setError("Enter a valid BSC destination address.");
       return;
     }
     setBusy(true);
     setError("");
+    setNote("");
     try {
       const account = privateKeyToAccount(key as `0x${string}`);
       const client = createPublicClient({ chain: bsc, transport });
-      const funds = await client.getBalance({ address: account.address });
-      if (funds === 0n) {
-        setBalance("0");
+      const balance = await client.getBalance({ address: account.address });
+      setBalance(balance.toString());
+      if (balance === 0n) {
         setNote("Already claimed.");
         return;
       }
-      const gasPrice = await client.getGasPrice();
-      const fee = 21000n * gasPrice;
-      if (funds <= fee) throw new Error("The balance does not cover the network fee.");
+      const rawGasPrice = await client.getGasPrice();
+      const bufferedPrice = (rawGasPrice * 120n) / 100n;
+      const gasPrice = bufferedPrice > 1_000_000_000n ? bufferedPrice : 1_000_000_000n;
+      const code = await client.getCode({ address: destination });
+      const gas =
+        !code || code === "0x"
+          ? 21000n
+          : ((await client.estimateGas({ account, to: destination, value: 1n })) * 120n) / 100n;
+      const fee = gas * gasPrice;
+      const value = balance - fee;
+      if (value <= 0n) throw new Error("Not enough BNB in this cash link to cover BSC network gas.");
       const hash = await createWalletClient({ account, chain: bsc, transport }).sendTransaction({
-        to: to as `0x${string}`,
-        value: funds - fee,
+        account,
+        chain: bsc,
+        to: destination,
+        value,
+        gas,
+        gasPrice,
+        type: "legacy",
       });
-      setNote(`Sent. BSC tx ${hash}`);
-      setBalance("0");
+      await client.waitForTransactionReceipt({ hash });
+      const left = await client.getBalance({ address: account.address });
+      setBalance(left.toString());
+      setTxHash(hash);
+      setNote("Swept.");
     } catch (reason) {
-      setError(formatWalletError(reason));
+      setError(claimError(reason));
     } finally {
       setBusy(false);
     }
@@ -104,6 +136,15 @@ export default function ClaimPage() {
           </>
         ) : null}
         {note ? <Notice tone="ok">{note}</Notice> : null}
+        {txHash ? (
+          <p className="text-sm">
+            <span className="break-all font-mono text-xs">{txHash}</span>
+            <br />
+            <a className="text-accent" href={`https://bscscan.com/tx/${txHash}`} target="_blank" rel="noreferrer">
+              View on BscScan
+            </a>
+          </p>
+        ) : null}
         {error ? <Notice tone="danger">{error}</Notice> : null}
       </Card>
     </Shell>
