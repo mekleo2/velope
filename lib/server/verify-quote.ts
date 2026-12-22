@@ -10,6 +10,24 @@ export function verifyQuoteSignature(response: object): boolean {
   }
 }
 
+export function findSignedQuote(value: unknown, depth = 0): Record<string, unknown> | null {
+  if (depth > 8 || !value || typeof value !== "object") return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findSignedQuote(item, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.signature === "string" && record.quoteRequest && typeof record.quoteRequest === "object") return record;
+  for (const nested of Object.values(record)) {
+    const found = findSignedQuote(nested, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
 export function stripDepositSecrets<T>(value: T): T {
   return JSON.parse(
     JSON.stringify(value, (key, nested: Json) => {

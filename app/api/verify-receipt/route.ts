@@ -1,4 +1,4 @@
-import { verifyQuoteSignature } from "@/lib/server/verify-quote";
+import { findSignedQuote, verifyQuoteSignature } from "@/lib/server/verify-quote";
 import { decodeTransfer, loadTransaction } from "@/lib/server/bsc";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -10,11 +10,9 @@ export async function POST(request: Request) {
     const body = (await request.json()) as { receipt?: unknown };
     const receipt = asRecord(body.receipt);
     if (!receipt) return Response.json({ message: "Paste a Payment receipt JSON object." }, { status: 400 });
-    const signed = asRecord(receipt.signedStatus) ?? asRecord(receipt.signedQuote);
+    const signed = findSignedQuote(receipt);
     let quoteValid: boolean | null = null;
-    if (signed && typeof signed.signature === "string") {
-      quoteValid = verifyQuoteSignature(signed);
-    }
+    if (signed) quoteValid = verifyQuoteSignature(signed);
     const txHash = typeof receipt.bscTxHash === "string" ? receipt.bscTxHash : "";
     let chain: Record<string, unknown> | null = null;
     if (/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
@@ -34,7 +32,7 @@ export async function POST(request: Request) {
     const verified = quoteValid !== false && chain?.found !== false && (quoteValid === true || chain?.found === true);
     return Response.json({
       verified,
-      quoteSignature: quoteValid === null ? "not-included" : quoteValid ? "verified" : "failed",
+      quoteSignature: quoteValid === null ? "absent" : quoteValid ? "verified" : "invalid",
       chain: chain ?? { found: false },
     });
   } catch (error) {
