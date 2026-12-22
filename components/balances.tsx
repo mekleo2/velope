@@ -5,7 +5,7 @@ import { useAccount } from "wagmi";
 import { Notice } from "@/components/kit";
 import { RefreshButton } from "@/components/feedback";
 import { apiGet, ensureSession, messageFrom } from "@/lib/client/api";
-import { formatDisplay, parseBalances, parseTokens, BALANCE_REFRESH } from "@/lib/client/pocket";
+import { formatDisplay, parseBalances, parseTokens, ACTIVITY_REFRESH, BALANCE_REFRESH } from "@/lib/client/pocket";
 
 export function PocketBalances() {
   const { address } = useAccount();
@@ -50,7 +50,12 @@ export function PocketBalances() {
     <div className="rounded-card border border-line bg-surface-2 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="display text-xl">Pocket balances</h2>
-        <RefreshButton onRefresh={load} />
+        <RefreshButton
+          onRefresh={async () => {
+            await load();
+            window.dispatchEvent(new Event(ACTIVITY_REFRESH));
+          }}
+        />
       </div>
       <ul className="mt-3 space-y-1 text-sm">
         {lines.map((line) => (

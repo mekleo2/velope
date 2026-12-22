@@ -1,4 +1,5 @@
 import type { ActivityRecord, ContactRecord } from "@/lib/types";
+import { humanActivityAmount } from "@/lib/client/pocket";
 
 const DB_NAME = "velope";
 const ACTIVITY = "activity";
@@ -49,19 +50,26 @@ function b64ToBytes(value: string) {
   return bytes;
 }
 
+function storedRecord(record: ActivityRecord): ActivityRecord {
+  if (record.kind !== "cash") return record;
+  const amount = humanActivityAmount(record.amount);
+  return amount === record.amount ? record : { ...record, amount };
+}
+
 export async function saveActivity(
   signature: Uint8Array,
   address: string,
   record: ActivityRecord,
 ) {
+  const stored = storedRecord(record);
   const key = await aesKey(signature, address);
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encoded = new TextEncoder().encode(JSON.stringify(record));
+  const encoded = new TextEncoder().encode(JSON.stringify(stored));
   const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoded));
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(ACTIVITY, "readwrite");
-    tx.objectStore(ACTIVITY).put({ id: record.id, iv: bytesToB64(iv), cipher: bytesToB64(cipher) });
+    tx.objectStore(ACTIVITY).put({ id: stored.id, iv: bytesToB64(iv), cipher: bytesToB64(cipher) });
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
@@ -141,7 +149,8 @@ export function listContacts(signature: Uint8Array, address: string) {
 }
 
 export function saveCashLink(signature: Uint8Array, address: string, record: ActivityRecord) {
-  return putSecret(LINKS, signature, address, record.id, record);
+  const stored = storedRecord(record);
+  return putSecret(LINKS, signature, address, stored.id, stored);
 }
 
 export function listCashLinks(signature: Uint8Array, address: string) {

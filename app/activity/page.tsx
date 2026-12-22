@@ -1,15 +1,41 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPublicClient, fallback, http, isAddress } from "viem";
+import { bsc } from "viem/chains";
 import { useAccount } from "wagmi";
 import { MaskedLink } from "@/components/masked-link";
 import { ProofCard } from "@/components/proof-card";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
-import { messageFrom } from "@/lib/client/api";
+import { apiGet, messageFrom } from "@/lib/client/api";
 import { buildReceiptPdf, downloadBlob } from "@/lib/client/pdf";
+import { ACTIVITY_REFRESH, humanActivityAmount } from "@/lib/client/pocket";
 import { readUnlockSignature } from "@/lib/client/session";
-import { exportVault, importVault, listActivity, listCashLinks, listContacts, saveContact } from "@/lib/client/vault";
+import { exportVault, importVault, listActivity, listCashLinks, listContacts, saveActivity, saveCashLink, saveContact } from "@/lib/client/vault";
 import type { ActivityRecord, ContactRecord } from "@/lib/types";
+
+const OPEN_STATUS = new Set(["PROCESSING", "PENDING_DEPOSIT", "KNOWN_DEPOSIT_TX"]);
+const FINAL_STATUS = new Set(["SUCCESS", "REFUNDED", "FAILED"]);
+const transport = fallback([
+  http("https://bsc-dataseed.bnbchain.org"),
+  http("https://bsc-dataseed1.defibit.io"),
+  http("https://bsc-dataseed1.ninicoin.io"),
+  http("https://bsc-rpc.publicnode.com"),
+]);
+
+function shownAmount(amount: string) {
+  return humanActivityAmount(amount);
+}
+
+function readFinal(body: Record<string, unknown>) {
+  const payload = (body.statusPayload && typeof body.statusPayload === "object" ? body.statusPayload : {}) as {
+    status?: string;
+    swapDetails?: { destinationChainTxHashes?: Array<{ hash?: string }> };
+  };
+  const status = String(payload.status ?? body.status ?? "");
+  const txHash = payload.swapDetails?.destinationChainTxHashes?.find((item) => item.hash?.startsWith("0x"))?.hash;
+  return { status, txHash };
+}
 
 export default function ActivityPage() {
   const { address } = useAccount();
@@ -24,20 +50,96 @@ export default function ActivityPage() {
   const [contactAddress, setContactAddress] = useState("");
   const [contactChain, setContactChain] = useState("bsc");
   const [contactNote, setContactNote] = useState("");
+  const [claimed, setClaimed] = useState<Record<string, boolean>>({});
+
+  async function settle(signature: Uint8Array, account: string, activity: ActivityRecord[], cash: ActivityRecord[]) {
+    const next = [...activity];
+    const nextLinks = [...cash];
+    for (let index = 0; index < next.length; index += 1) {
+      const row = next[index];
+      const normalized = row.kind === "cash" ? humanActivityAmount(row.amount) : row.amount;
+      let current = normalized === row.amount ? row : { ...row, amount: normalized };
+      if (current !== row) {
+        await saveActivity(signature, account, current);
+        if (current.privateKey) await saveCashLink(signature, account, current);
+      }
+      if (current.depositAddress && OPEN_STATUS.has((current.status ?? "").toUpperCase())) {
+        try {
+          const memo = current.signedQuote?.quote?.depositMemo;
+          const query = new URLSearchParams({ depositAddress: current.depositAddress });
+          if (memo) query.set("depositMemo", memo);
+          const body = (await apiGet(`/api/status?${query.toString()}`)) as Record<string, unknown>;
+          const { status, txHash } = readFinal(body);
+          if (FINAL_STATUS.has(status.toUpperCase())) {
+            current = { ...current, status, txHash: txHash ?? current.txHash, statusPayload: body };
+            await saveActivity(signature, account, current);
+            if (current.privateKey) await saveCashLink(signature, account, current);
+          }
+        } catch {
+          // Leave the stored status when 1Click is busy.
+        }
+      }
+      next[index] = current;
+      const linkIndex = nextLinks.findIndex((link) => link.id === current.id);
+      if (linkIndex >= 0) nextLinks[linkIndex] = current;
+    }
+    for (let index = 0; index < nextLinks.length; index += 1) {
+      const link = nextLinks[index];
+      const amount = humanActivityAmount(link.amount);
+      if (amount === link.amount) continue;
+      const updated = { ...link, amount };
+      nextLinks[index] = updated;
+      if (updated.privateKey) await saveCashLink(signature, account, updated);
+    }
+    setRows(next);
+    setLinks(nextLinks);
+    const holders = nextLinks.filter((link) => link.counterparty && isAddress(link.counterparty));
+    if (!holders.length) return;
+    const client = createPublicClient({ chain: bsc, transport });
+    const flags: Record<string, boolean> = {};
+    await Promise.all(
+      holders.map(async (link) => {
+        try {
+          const balance = await client.getBalance({ address: link.counterparty as `0x${string}` });
+          const age = Date.now() - Date.parse(link.createdAt);
+          const funded = (link.status ?? "").toUpperCase() === "SUCCESS" || age > 2 * 60 * 1000;
+          flags[link.counterparty!.toLowerCase()] = balance === 0n && funded;
+        } catch {
+          flags[link.counterparty!.toLowerCase()] = false;
+        }
+      }),
+    );
+    setClaimed(flags);
+  }
 
   useEffect(() => {
-    const signature = readUnlockSignature();
-    if (!address || !signature) return;
-    listActivity(signature, address.toLowerCase()).then(setRows).catch((reason) => setError(messageFrom(reason)));
-    listCashLinks(signature, address.toLowerCase()).then(setLinks).catch(() => undefined);
-    listContacts(signature, address.toLowerCase()).then(setContacts).catch(() => undefined);
+    if (!address) return;
+    const account = address.toLowerCase();
+    async function load() {
+      const signature = readUnlockSignature();
+      if (!signature) return;
+      const [activity, cash, people] = await Promise.all([
+        listActivity(signature, account),
+        listCashLinks(signature, account),
+        listContacts(signature, account),
+      ]);
+      setContacts(people);
+      await settle(signature, account, activity, cash);
+    }
+    void load().catch((reason) => setError(messageFrom(reason)));
+    const onRefresh = () => {
+      void load().catch((reason) => setError(messageFrom(reason)));
+    };
+    window.addEventListener(ACTIVITY_REFRESH, onRefresh);
+    return () => window.removeEventListener(ACTIVITY_REFRESH, onRefresh);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address]);
 
   function exportReceipt(record: ActivityRecord) {
     const body = {
       label: "Payment receipt",
       timestamp: record.createdAt,
-      amount: record.amount,
+      amount: shownAmount(record.amount),
       symbol: record.symbol,
       bscTxHash: record.txHash ?? null,
       signedStatus: record.statusPayload ?? record.signedQuote ?? null,
@@ -85,7 +187,10 @@ export default function ActivityPage() {
                     <span className="text-muted">{new Date(row.createdAt).toLocaleString()}</span>
                   </div>
                   <div className="discreet mt-1">
-                    {row.amount} {row.symbol} · {row.status ?? "recorded"}
+                    {shownAmount(row.amount)} {row.symbol} · {row.status ?? "recorded"}
+                    {row.kind === "cash" && row.counterparty && claimed[row.counterparty.toLowerCase()] ? (
+                      <span className="ml-2 text-muted">Claimed</span>
+                    ) : null}
                   </div>
                   {row.memo ? <div className="discreet text-muted">{row.memo}</div> : null}
                   {row.txHash ? <div className="mt-1 break-all font-mono text-xs">{row.txHash}</div> : null}
@@ -100,15 +205,23 @@ export default function ActivityPage() {
                 </li>
               ))}
             </ul>
-            {links.filter((link) => link.privateKey).map((link) => (
+            {links.filter((link) => link.privateKey).map((link) => {
+              const swept = Boolean(link.counterparty && claimed[link.counterparty.toLowerCase()]);
+              return (
               <div key={link.id} className="rounded-xl border border-line p-3">
-                <p className="text-sm">Cash link</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm">Cash link · {shownAmount(link.amount)} {link.symbol}</p>
+                  {swept ? <span className="rounded-full border border-line px-2 py-1 text-xs text-muted">Claimed</span> : null}
+                </div>
                 <MaskedLink url={`${typeof window === "undefined" ? "" : window.location.origin}/claim#${link.privateKey}`} />
-                <button type="button" className="mt-2 min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => { window.location.href = `/claim#${link.privateKey}`; }}>
-                  Reclaim
-                </button>
+                {swept ? null : (
+                  <button type="button" className="mt-2 min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => { window.location.href = `/claim#${link.privateKey}`; }}>
+                    Reclaim
+                  </button>
+                )}
               </div>
-            ))}
+              );
+            })}
           </Card>
         ) : null}
         {tab === "contacts" ? (

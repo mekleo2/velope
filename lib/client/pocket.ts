@@ -60,7 +60,14 @@ export function formatDisplay(raw: string, decimals: number) {
   return shown ? `${whole}.${shown}` : whole;
 }
 
+export function humanActivityAmount(amount: string, decimals = 18) {
+  const cleaned = amount.trim();
+  if (!/^\d{10,}$/.test(cleaned)) return amount;
+  return formatPretty(formatUnits(cleaned, decimals));
+}
+
 export const BALANCE_REFRESH = "velope-balances-refresh";
+export const ACTIVITY_REFRESH = "velope-activity-refresh";
 
 export function requestBalanceRefresh() {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(BALANCE_REFRESH));
