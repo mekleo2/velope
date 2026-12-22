@@ -16,6 +16,13 @@ type Report = {
   };
 };
 
+function resultHeading(report: Report) {
+  const absent = report.quoteSignature === "absent" || report.quoteSignature === "not-included";
+  if (report.verified && absent) return "Verified on-chain";
+  if (report.verified) return "Verified";
+  return "Failed";
+}
+
 function signatureCopy(value: string) {
   if (value === "verified") return "Verified";
   if (value === "invalid" || value === "failed") return "Invalid";
@@ -98,7 +105,7 @@ export default function VerifyPage() {
         </div>
         {report ? (
           <div className="rounded-xl border border-line bg-bg p-4 text-sm">
-            <p className={report.verified ? "text-ok" : "text-danger"}>{report.verified ? "Verified" : "Failed"}</p>
+            <p className={report.verified ? "text-ok" : "text-danger"}>{resultHeading(report)}</p>
             <dl className="mt-3 grid gap-2">
               <div className="flex justify-between gap-3">
                 <dt className="text-muted">Amount & asset</dt>

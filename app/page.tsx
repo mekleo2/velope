@@ -10,6 +10,12 @@ import { downloadBlob } from "@/lib/client/pdf";
 
 const LIVE_PAYOUT = "";
 
+function formatBnb(value: string) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return value;
+  return amount.toLocaleString("en-US", { maximumFractionDigits: 4 });
+}
+
 const steps = [
   ["Receive", "Clients pay a shared EVM receive address. They do not see your main wallet or pocket balance.", "/receive"],
   ["Swap", "Rebalance inside the pocket with one off-chain signature and no BSC gas.", "/swap"],
@@ -36,11 +42,10 @@ export default function HomePage() {
   function sampleReceipt() {
     const receipt = {
       label: "Payment receipt",
-      timestamp: new Date().toISOString(),
-      amount: "live BSC payout",
-      symbol: "BSC",
+      timestamp: "2026-12-20T23:22:40.062Z",
+      amount: "3",
+      symbol: "USDC",
       bscTxHash: LIVE_PAYOUT,
-      signedStatus: null,
     };
     downloadBlob(new Blob([JSON.stringify(receipt, null, 2)], { type: "application/json" }), "payment-receipt.json");
   }
@@ -58,8 +63,10 @@ export default function HomePage() {
             Inbound and outbound timing and amounts are decoupled. A self-shield deposit from your
             own wallet remains public on BSC.
           </p>
-          <Primary onClick={() => setJudge(true)}>Inspect Live Mainnet Proof (Judge Mode)</Primary>
-          <Link href="/verify" className="inline-block text-sm text-accent">Check a payment receipt</Link>
+          <div className="flex flex-wrap items-center gap-4">
+            <Primary onClick={() => setJudge(true)}>Inspect Live Mainnet Proof (Judge Mode)</Primary>
+            <Link href="/verify" className="inline-block text-sm text-accent">Check a payment receipt</Link>
+          </div>
         </Card>
         {judge ? (
           <div className="grid gap-3">
@@ -82,7 +89,7 @@ export default function HomePage() {
           ) : null}
           {exposure ? (
             <div className="text-sm">
-              <p className="discreet">{exposure.balanceBnb} BNB · {exposure.nonce} public transactions</p>
+              <p className="discreet">{formatBnb(exposure.balanceBnb)} BNB · {exposure.nonce.toLocaleString("en-US")} public transactions</p>
               <a className="text-accent" href={exposure.explorerUrl} target="_blank" rel="noreferrer">View on BscScan</a>
               <p><Link href="/pay">Pay from Velope instead.</Link></p>
             </div>

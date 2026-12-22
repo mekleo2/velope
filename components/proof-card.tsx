@@ -3,6 +3,37 @@
 import { useEffect, useState } from "react";
 import { Card, Field, Notice, Primary, inputClass } from "@/components/kit";
 import { apiPost, messageFrom } from "@/lib/client/api";
+import { formatPretty, formatUnits } from "@/lib/client/pocket";
+
+const TOKENS: Record<string, { symbol: string; decimals: number }> = {
+  "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d": { symbol: "USDC", decimals: 18 },
+  "0x55d398326f99059ff775485246999027b3197955": { symbol: "USDT", decimals: 18 },
+  "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c": { symbol: "BNB", decimals: 18 },
+};
+
+function groupHuman(value: string) {
+  const [whole, fraction] = value.split(".");
+  const grouped = BigInt(whole || "0").toLocaleString("en-US");
+  return fraction ? `${grouped}.${fraction}` : grouped;
+}
+
+function amountLabel(proof: ChainProof) {
+  const known = proof.tokenContract ? TOKENS[proof.tokenContract.toLowerCase()] : undefined;
+  const decimals = proof.native ? 18 : known?.decimals ?? 18;
+  const symbol = proof.native ? "BNB" : known?.symbol ?? "token";
+  if (!/^\d+$/.test(proof.transferredAmount)) return proof.transferredAmount;
+  return `${groupHuman(formatPretty(formatUnits(proof.transferredAmount, decimals)))} ${symbol}`;
+}
+
+function blockLabel(value: string | null) {
+  if (!value) return "Block pending";
+  try {
+    const numeric = value.startsWith("0x") || value.startsWith("0X") ? BigInt(value) : BigInt(value);
+    return `Block ${numeric.toLocaleString("en-US")}`;
+  } catch {
+    return `Block ${value}`;
+  }
+}
 
 export type ChainProof = {
   txHash: string;
@@ -26,15 +57,15 @@ function ProofColumn({ proof, title }: { proof: ChainProof; title: string }) {
       <h3 className="text-muted">{title}</h3>
       <p className="mt-2 break-all font-mono text-xs">{proof.txHash}</p>
       <p className="mt-2">Public sender {proof.publicSender}</p>
-      <p className={match === false ? "text-ok" : match === true ? "text-danger" : "text-muted"}>
-        Matches connected wallet: {match === null ? "not checked" : match ? "Yes" : "No"}
-      </p>
+      {match === null ? (
+        <p className="text-muted">Connected wallet: Not connected (Judge Mode)</p>
+      ) : (
+        <p className={match ? "text-danger" : "text-ok"}>Matches connected wallet: {match ? "Yes" : "No"}</p>
+      )}
       <p>Recipient {proof.recipient ?? "not decoded"}</p>
-      {proof.settlementContract ? <p className="text-xs text-muted">Settlement contract {proof.settlementContract}</p> : null}
-      <p className="discreet">
-        Amount {proof.transferredAmount} {proof.native ? "wei" : "base units"}
-      </p>
-      <p>Block {proof.blockNumber ?? "pending"}</p>
+      {proof.settlementContract ? <p className="break-all">Settlement contract {proof.settlementContract}</p> : null}
+      <p className="discreet">{amountLabel(proof)}</p>
+      <p>{blockLabel(proof.blockNumber)}</p>
       <p>{proof.timestamp ? new Date(proof.timestamp).toLocaleString() : "Timestamp unavailable"}</p>
       <a className="mt-2 inline-block text-accent" href={proof.explorerUrl} target="_blank" rel="noreferrer">
         View on BscScan
@@ -139,5 +170,5 @@ export function ProofCard({
     );
   }
 
-  return <Card title="What BscScan sees">{body}</Card>;
+  return <Card title="Live Mainnet Proof">{body}</Card>;
 }
