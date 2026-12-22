@@ -24,6 +24,7 @@ export type QuoteEnvelope = {
     chainDepositAddresses?: ChainBadge[];
     amountIn?: string;
     amountInFormatted?: string;
+    maxAmountIn?: string;
     amountOut?: string;
     amountOutFormatted?: string;
     minAmountOut?: string;

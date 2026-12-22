@@ -575,9 +575,9 @@ function PayoutScreen() {
         <QuotePreview
           fromSymbol={jobs[0]?.fromSymbol ?? ""}
           toSymbol={jobs[0]?.toSymbol ?? ""}
-          spendAmount={jobs[0]?.amount}
-          fromDecimals={from?.decimals}
-          toDecimals={dest?.decimals}
+          fromDecimals={tokens.find((token) => token.assetId === jobs[0]?.origin)?.decimals ?? from?.decimals}
+          toDecimals={tokens.find((token) => token.assetId === jobs[0]?.destination)?.decimals ?? dest?.decimals}
+          exactOutput={jobs[0]?.swapType === "EXACT_OUTPUT"}
           quote={jobs[0]?.envelope ?? null}
           hygiene={hygiene ?? undefined}
           busy={busy}

@@ -2,14 +2,18 @@
 
 import { useState } from "react";
 import { Primary } from "@/components/kit";
-import { formatDisplay, formatPretty } from "@/lib/client/pocket";
+import { formatPretty, formatUnits } from "@/lib/client/pocket";
 import { feeSummary } from "@/lib/client/suite";
 import type { QuoteEnvelope } from "@/lib/types";
 
-function shown(value: string | undefined, decimals?: number) {
-  if (!value) return "";
-  if (/^\d+$/.test(value) && typeof decimals === "number") return formatDisplay(value, decimals);
+function humanFormatted(value: string | undefined) {
+  if (!value || (/^\d+$/.test(value) && value.length > 8)) return "";
   return formatPretty(value);
+}
+
+function humanAtomic(value: string | undefined, decimals?: number) {
+  if (!value || !/^\d+$/.test(value) || typeof decimals !== "number") return "";
+  return formatPretty(formatUnits(value, decimals));
 }
 
 export function QuotePreview({
@@ -17,9 +21,9 @@ export function QuotePreview({
   toSymbol,
   quote,
   hygiene,
-  spendAmount,
   fromDecimals,
   toDecimals,
+  exactOutput = false,
   onCancel,
   onConfirm,
   busy,
@@ -28,17 +32,18 @@ export function QuotePreview({
   toSymbol: string;
   quote: QuoteEnvelope | null;
   hygiene?: { level: "ok" | "warn"; text: string };
-  spendAmount?: string;
   fromDecimals?: number;
   toDecimals?: number;
+  exactOutput?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
   busy: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const spend = shown(spendAmount || quote?.quote?.amountInFormatted || quote?.quote?.amountIn, fromDecimals);
-  const estimated = shown(quote?.quote?.amountOutFormatted || quote?.quote?.amountOut, toDecimals);
-  const minimum = shown(quote?.quote?.minAmountOut, toDecimals);
+  const maxSpend = exactOutput ? humanAtomic(quote?.quote?.maxAmountIn, fromDecimals) : "";
+  const spend = maxSpend || humanFormatted(quote?.quote?.amountInFormatted) || humanAtomic(quote?.quote?.amountIn, fromDecimals);
+  const estimated = humanFormatted(quote?.quote?.amountOutFormatted) || humanAtomic(quote?.quote?.amountOut, toDecimals);
+  const minimum = humanAtomic(quote?.quote?.minAmountOut, toDecimals);
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" onClick={onCancel}>
       <div className="w-full max-w-lg rounded-card border border-line bg-surface p-4" onClick={(event) => event.stopPropagation()}>
@@ -46,7 +51,7 @@ export function QuotePreview({
         <dl className="mt-3 grid gap-2 text-sm">
           <div className="flex justify-between gap-3">
             <dt className="text-muted">You spend</dt>
-            <dd className="discreet text-right">{spend ? `${spend} ${fromSymbol}` : fromSymbol}</dd>
+            <dd className="discreet text-right">{spend ? `${maxSpend ? "~" : ""}${spend} ${fromSymbol}` : fromSymbol}</dd>
           </div>
           <div className="flex justify-between gap-3">
             <dt className="text-muted">Estimated receive</dt>

@@ -257,7 +257,6 @@ export default function SwapPage() {
         <QuotePreview
           fromSymbol={sourceBalance?.symbol ?? ""}
           toSymbol={tokens.find((token) => token.assetId === toId)?.symbol ?? ""}
-          spendAmount={tranches.length ? tranches[trancheIndex] : amount}
           fromDecimals={sourceBalance?.decimals}
           toDecimals={tokens.find((token) => token.assetId === toId)?.decimals}
           quote={pending}
