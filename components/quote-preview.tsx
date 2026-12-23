@@ -85,14 +85,14 @@ export function QuotePreview({
     const line = summary && recipient ? `${summary} -> ${recipient}` : summary || recipient;
     return (
       <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" onClick={() => onDone?.()}>
-        <div className="w-full max-w-lg rounded-card border border-line bg-surface p-4 text-center" role="dialog" aria-modal="true" aria-label="Payment sent" onClick={(event) => event.stopPropagation()}>
+        <div className="w-full max-w-lg rounded-xl border border-white/10 bg-[#141619] p-5 text-center" role="dialog" aria-modal="true" aria-label="Payment sent" onClick={(event) => event.stopPropagation()}>
           <div className="mx-auto flex h-14 w-14 items-center justify-center text-ok">
             <Check />
           </div>
           <h2 className="mt-2 text-xl font-medium">Payment sent</h2>
-          {line ? <p className="discreet mt-2 text-sm">{line}</p> : null}
+          {line ? <p className="discreet mt-2 font-mono text-sm tabular-nums">{line}</p> : null}
           <div className="mt-4 flex flex-wrap justify-center gap-2">
-            <Link href={receiptHref} className="inline-flex min-h-11 items-center rounded-full border border-line px-4 text-sm" onClick={() => onDone?.()}>
+            <Link href={receiptHref} className="inline-flex h-11 items-center rounded-lg border border-white/10 px-4 text-sm hover:bg-[#22262C]" onClick={() => onDone?.()}>
               View receipt
             </Link>
             <Primary type="button" onClick={() => onDone?.()}>Done</Primary>
@@ -108,30 +108,30 @@ export function QuotePreview({
   const minimum = humanAtomic(quote?.quote?.minAmountOut, toDecimals);
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" onClick={() => dismiss?.()}>
-      <div className="w-full max-w-lg rounded-card border border-line bg-surface p-4" role="dialog" aria-modal="true" aria-label={signing ? "Signing and sending" : "Review before signing"} onClick={(event) => event.stopPropagation()}>
+      <div className="w-full max-w-lg rounded-xl border border-white/10 bg-[#141619] p-5" role="dialog" aria-modal="true" aria-label={signing ? "Signing and sending" : "Review before signing"} onClick={(event) => event.stopPropagation()}>
         <h2 className="text-xl font-medium">{signing ? "Signing & sending…" : "Review before signing"}</h2>
-        <dl className="mt-3 grid gap-2 text-sm">
+        <dl className="mt-4 grid gap-2 text-sm">
           <div className="flex justify-between gap-3">
-            <dt className="text-muted">You spend</dt>
-            <dd className="discreet text-right">{spend ? `${maxSpend ? "~" : ""}${spend} ${fromSymbol}` : fromSymbol}</dd>
+            <dt className="text-secondary">You spend</dt>
+            <dd className="discreet text-right font-mono tabular-nums">{spend ? `${maxSpend ? "~" : ""}${spend} ${fromSymbol}` : fromSymbol}</dd>
           </div>
           <div className="flex justify-between gap-3">
-            <dt className="text-muted">Estimated receive</dt>
-            <dd className="discreet text-right">{estimated ? `~${estimated} ${toSymbol}` : toSymbol}</dd>
+            <dt className="text-secondary">Estimated receive</dt>
+            <dd className="discreet text-right font-mono tabular-nums">{estimated ? `~${estimated} ${toSymbol}` : toSymbol}</dd>
           </div>
           {minimum ? (
             <div className="flex justify-between gap-3">
-              <dt className="text-muted">Minimum receive</dt>
-              <dd className="discreet text-right">{minimum} {toSymbol}</dd>
+              <dt className="text-secondary">Minimum receive</dt>
+              <dd className="discreet text-right font-mono tabular-nums">{minimum} {toSymbol}</dd>
             </div>
           ) : null}
           <div className="flex justify-between gap-3">
-            <dt className="text-muted">Fees</dt>
+            <dt className="text-secondary">Fees</dt>
             <dd className="text-right">{feeSummary(fromSymbol, toSymbol)}</dd>
           </div>
           <div className="flex justify-between gap-3">
-            <dt className="text-muted">Refunds</dt>
-            <dd className="text-right">Return to pocket (CONFIDENTIAL_INTENTS)</dd>
+            <dt className="text-secondary">Refunds</dt>
+            <dd className="text-right">Return to pocket</dd>
           </div>
         </dl>
         {hygiene ? <p className={`mt-2 text-sm ${hygiene.level === "warn" ? "text-accent" : "text-ok"}`}>{hygiene.text}</p> : null}
@@ -150,8 +150,8 @@ export function QuotePreview({
                 receipt is exported only when you choose.
               </p>
             ) : null}
-            <div className="mt-3 flex gap-2">
-              <button type="button" className="min-h-11 rounded-full border border-line px-4" onClick={onCancel}>
+            <div className="mt-4 flex gap-2">
+              <button type="button" className="h-11 rounded-lg border border-white/10 bg-[#1B1E23] px-4 text-sm hover:bg-[#22262C]" onClick={onCancel}>
                 Cancel
               </button>
               <Primary disabled={busy} onClick={onConfirm}>

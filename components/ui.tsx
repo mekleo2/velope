@@ -41,18 +41,20 @@ export function Segmented({
   options,
   value,
   onChange,
+  nowrap = false,
 }: {
   options: Array<{ id: string; label: string }>;
   value: string;
   onChange: (id: string) => void;
+  nowrap?: boolean;
 }) {
   return (
-    <div className="flex flex-wrap gap-1 rounded-lg bg-surface-2 p-1">
+    <div className={`flex gap-1 rounded-lg bg-surface-2 p-1 ${nowrap ? "flex-nowrap" : "flex-wrap"}`}>
       {options.map((option) => (
         <button
           key={option.id}
           type="button"
-          className={`seg flex-1 ${value === option.id ? "seg-on" : ""}`}
+          className={`seg min-w-0 flex-1 ${nowrap ? "whitespace-nowrap px-2 text-xs sm:px-3 sm:text-sm" : ""} ${value === option.id ? "seg-on" : ""}`}
           onClick={() => onChange(option.id)}
         >
           {option.label}

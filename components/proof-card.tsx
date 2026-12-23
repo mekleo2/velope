@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Card, Field, Notice, Primary, inputClass } from "@/components/kit";
+import { Card, Field, Notice, Primary, Segmented, inputClass } from "@/components/kit";
 import { apiPost, messageFrom } from "@/lib/client/api";
 import { formatPretty, formatUnits } from "@/lib/client/pocket";
 
@@ -123,16 +123,18 @@ export function ProofCard({
   const body = (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => setMode("single")}>
-            Pocket payout
-          </button>
-          <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => setMode("compare")}>
-            Direct vs. Pocket
-          </button>
+        <div className="min-w-0 flex-1">
+          <Segmented
+            value={mode}
+            onChange={(id) => setMode(id === "compare" ? "compare" : "single")}
+            options={[
+              { id: "single", label: "Pocket payout" },
+              { id: "compare", label: "Direct vs. Pocket" },
+            ]}
+          />
         </div>
         {onClose ? (
-          <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={onClose}>
+          <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={onClose}>
             Close
           </button>
         ) : null}

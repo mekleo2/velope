@@ -6,7 +6,6 @@ import { useEffect, useState } from "react";
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BadgeCheck, Coffee, Lock, LockOpen, ScrollText } from "lucide-react";
 import { VelopeMark, VelopeWordmark } from "@/components/brand";
 import { useDiscreet } from "@/components/discreet";
-import { PocketBalances } from "@/components/balances";
 import { useActivePocket } from "@/components/pocket-mode";
 import { ScanQrButton } from "@/components/scan-qr-button";
 import { WalletHost } from "@/components/wallet-host";
@@ -75,7 +74,6 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
   const [menu, setMenu] = useState(false);
   const title = TITLES[pathname] ?? ["Velope", "Private pocket"];
   const unlocked = pocket.local.unlocked && Boolean(pocket.local.address);
-  const showBalances = pathname !== "/receive" && NAV.some((item) => item.href === pathname);
 
   useEffect(() => {
     if (!pocket.local.ready || pocket.local.unlocked) return;
@@ -149,7 +147,6 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
         </div>
       ) : null}
       <main className="mx-auto w-full max-w-[1280px] px-4 py-6 pb-24 sm:px-6 lg:px-8 lg:pb-8">
-        {showBalances ? <div className="mb-6"><PocketBalances /></div> : null}
         {children}
       </main>
       <nav className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-stretch border-t border-line bg-rail/90 backdrop-blur lg:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>

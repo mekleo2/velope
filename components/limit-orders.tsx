@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { TokenCombobox } from "@/components/token-combobox";
 import { Field, Notice, Primary, inputClass } from "@/components/kit";
 import { useActivePocket } from "@/components/pocket-mode";
@@ -71,7 +71,7 @@ function ordersFrom(payload: unknown) {
   return rows.map(readOrder).filter((order): order is OrderView => Boolean(order));
 }
 
-export function LimitOrders() {
+export function LimitOrderProvider({ children }: { children: React.ReactNode }) {
   const { address, signMessageAsync } = useActivePocket();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [baseId, setBaseId] = useState("");
@@ -167,15 +167,116 @@ export function LimitOrders() {
     }
   }
 
+  const api = {
+    address,
+    tokens,
+    baseId,
+    quoteId,
+    side,
+    price,
+    quantity,
+    days,
+    orders,
+    restricted,
+    error,
+    note,
+    busy,
+    base,
+    quote,
+    preview,
+    setBaseId,
+    setQuoteId,
+    setSide,
+    setPrice,
+    setQuantity,
+    setDays,
+    place,
+    cancel,
+  };
+
+  return <LimitContext.Provider value={api}>{children}</LimitContext.Provider>;
+}
+
+type LimitApi = {
+  address?: string;
+  tokens: TokenInfo[];
+  baseId: string;
+  quoteId: string;
+  side: "SELL" | "BUY";
+  price: string;
+  quantity: string;
+  days: string;
+  orders: OrderView[];
+  restricted: string;
+  error: string;
+  note: string;
+  busy: boolean;
+  base?: TokenInfo;
+  quote?: TokenInfo;
+  preview: string;
+  setBaseId: (value: string) => void;
+  setQuoteId: (value: string) => void;
+  setSide: (value: "SELL" | "BUY") => void;
+  setPrice: (value: string) => void;
+  setQuantity: (value: string) => void;
+  setDays: (value: string) => void;
+  place: () => Promise<void>;
+  cancel: (orderId: string) => Promise<void>;
+};
+
+const LimitContext = createContext<LimitApi | null>(null);
+
+function useLimits() {
+  const value = useContext(LimitContext);
+  if (!value) throw new Error("Limit orders are unavailable.");
+  return value;
+}
+
+export function LimitOrderForm() {
+  const {
+    address,
+    tokens,
+    baseId,
+    quoteId,
+    side,
+    price,
+    quantity,
+    days,
+    restricted,
+    error,
+    note,
+    busy,
+    quote,
+    preview,
+    setBaseId,
+    setQuoteId,
+    setSide,
+    setPrice,
+    setQuantity,
+    setDays,
+    place,
+  } = useLimits();
+
   return (
-    <div className="grid gap-3">
-      <p className="text-sm text-muted">
+    <div className="mt-5 grid gap-3">
+      <p className="text-sm text-secondary">
         A limit rests in the pocket until the price is reached. SELL spends the base amount. BUY targets that base amount. Funding is one off-chain signature.
       </p>
       {restricted ? <Notice>{restricted}</Notice> : null}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex gap-1 rounded-lg bg-[#1B1E23] p-1">
         {(["SELL", "BUY"] as const).map((value) => (
-          <button key={value} type="button" className={`min-h-11 rounded-full border px-4 text-sm ${side === value ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setSide(value)}>
+          <button
+            key={value}
+            type="button"
+            className={`h-10 flex-1 rounded-lg border text-sm ${
+              side === value
+                ? value === "SELL"
+                  ? "border-rose-400/40 bg-[#22262C] text-rose-200"
+                  : "border-emerald-400/40 bg-[#22262C] text-emerald-200"
+                : "border-transparent text-secondary"
+            }`}
+            onClick={() => setSide(value)}
+          >
             {value === "SELL" ? "Sell" : "Buy"}
           </button>
         ))}
@@ -195,10 +296,22 @@ export function LimitOrders() {
       <Field label="Deadline in days">
         <input className={inputClass} value={days} onChange={(event) => setDays(event.target.value)} />
       </Field>
-      {preview ? <p className="discreet text-sm text-muted">Quote side about {preview} {quote?.symbol}</p> : null}
-      <Primary disabled={!address || busy} onClick={place}>Sign limit order</Primary>
-      <div className="grid gap-2">
-        {orders.length === 0 ? <Notice>No active orders yet.</Notice> : null}
+      {preview ? <p className="discreet text-sm text-secondary">Quote side about {preview} {quote?.symbol}</p> : null}
+      <Primary disabled={!address || busy} onClick={() => void place()}>Sign limit order</Primary>
+      {note ? <Notice tone="ok">{note}</Notice> : null}
+      {error ? <Notice tone="danger">{error}</Notice> : null}
+    </div>
+  );
+}
+
+export function ActiveLimitOrders() {
+  const { tokens, orders, cancel } = useLimits();
+  return (
+    <section className="rounded-xl border border-line bg-surface p-5">
+      <h2 className="text-base font-medium">Active limit orders</h2>
+      <p className="mt-1 text-xs text-secondary">Cancel is asynchronous. A final slice can still fill, and the order may end filled instead of canceled.</p>
+      <div className="mt-4 grid gap-2">
+        {orders.length === 0 ? <p className="text-sm text-secondary">No active orders yet.</p> : null}
         {orders.map((order) => {
           const baseToken = tokens.find((token) => token.assetId === order.baseAsset);
           const remaining = (() => {
@@ -210,28 +323,25 @@ export function LimitOrders() {
             }
           })();
           return (
-            <div key={order.id} className="rounded-xl border border-line p-3 text-sm">
-              <div className="flex flex-wrap justify-between gap-2">
-                <strong>{order.side} · {order.fillStatus}</strong>
-                <span className="text-muted">{order.payoutFinal ? "Settled" : "Open"}</span>
+            <div key={order.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <strong>{order.side === "BUY" ? "Buy" : "Sell"} · {order.fillStatus}</strong>
+                <span className={`tag ${order.payoutFinal ? "text-ok" : "text-secondary"}`}>{order.payoutFinal ? "Settled" : "Open"}</span>
               </div>
-              <p className="discreet mt-1">
+              <p className="discreet mt-2 font-mono text-xs tabular-nums">
                 {formatDisplay(order.quantity, baseToken?.decimals ?? 18)} base at {order.price}
               </p>
-              <p className="text-muted">Filled {order.filled} · remaining {remaining}</p>
-              <p className="text-xs text-muted">{order.deadline}</p>
+              <p className="text-xs text-muted">Filled {order.filled} · remaining {remaining}</p>
+              <p className="font-mono text-xs tabular-nums text-muted">{order.deadline}</p>
               {!order.payoutFinal && order.fillStatus !== "CANCELED" && order.fillStatus !== "EXPIRED" ? (
-                <button type="button" className="mt-2 min-h-11 rounded-full border border-line px-3" onClick={() => cancel(order.id)}>
+                <button type="button" className="mt-2 h-8 rounded-lg border border-white/10 bg-[#141619] px-3 text-xs hover:bg-[#22262C]" onClick={() => void cancel(order.id)}>
                   Cancel
                 </button>
               ) : null}
-              <p className="mt-2 text-xs text-muted">Cancel is asynchronous. A final slice can still fill, and the order may end filled instead of canceled.</p>
             </div>
           );
         })}
       </div>
-      {note ? <Notice tone="ok">{note}</Notice> : null}
-      {error ? <Notice tone="danger">{error}</Notice> : null}
-    </div>
+    </section>
   );
 }

@@ -10,7 +10,9 @@ import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-fi
 import { useDiscreet } from "@/components/discreet";
 import { ProofCard } from "@/components/proof-card";
 import { VaultFilePicker, type VaultBackup } from "@/components/vault-file";
-import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
+import { PocketBalances } from "@/components/balances";
+import { copyText } from "@/components/feedback";
+import { Field, Notice, Primary, Segmented, Shell, inputClass } from "@/components/kit";
 import { apiGet, messageFrom } from "@/lib/client/api";
 import { passphraseAccepted } from "@/lib/client/passphrase";
 import { exportLocalVault, listLocalActivity, listLocalContacts, listLocalLinks, peekLocalKey, saveLocalActivity, saveLocalContact, saveLocalLink } from "@/lib/client/localPocket";
@@ -23,6 +25,36 @@ import type { ActivityRecord, ContactRecord } from "@/lib/types";
 
 const OPEN_STATUS = new Set(["PROCESSING", "PENDING_DEPOSIT", "KNOWN_DEPOSIT_TX"]);
 const FINAL_STATUS = new Set(["SUCCESS", "REFUNDED", "FAILED"]);
+
+function statusTone(status?: string) {
+  const value = (status ?? "").toUpperCase();
+  if (value === "SUCCESS" || value === "CONFIRMED" || value === "SETTLED") return { label: "Settled", className: "tag text-ok" };
+  if (value === "REFUNDED") return { label: "Refunded", className: "tag text-secondary" };
+  if (value === "FAILED") return { label: "Failed", className: "tag text-danger" };
+  if (!value) return { label: "Recorded", className: "tag text-secondary" };
+  return { label: status ?? "Recorded", className: "tag text-secondary" };
+}
+
+function HashCopy({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  const shown = value.length > 14 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value;
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center gap-1 font-mono text-xs text-muted"
+      onClick={() => {
+        void copyText(value).then(() => {
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1200);
+        });
+      }}
+    >
+      <span>{shown}</span>
+      <span aria-hidden="true">{copied ? "✓" : "⧉"}</span>
+      <span className="sr-only">{copied ? "Copied" : "Copy"}</span>
+    </button>
+  );
+}
 const transport = fallback([
   http("https://bsc-dataseed.bnbchain.org"),
   http("https://bsc-dataseed1.defibit.io"),
@@ -208,220 +240,266 @@ export default function ActivityPage() {
     );
   }
 
+  async function downloadPocketVault() {
+    hidePasswords();
+    try {
+      const file = await exportLocalVault();
+      downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
+    } catch (reason) {
+      setError(messageFrom(reason));
+    }
+  }
+
+  const pocketAddress = pocket.address ?? pocket.local.address;
+  const backupReady = pocket.mode === "local" && pocket.local.backupConfirmed && !pocket.local.backupDirty;
+  const secondary = "h-8 rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-xs hover:bg-[#22262C]";
+
   return (
     <Shell>
-      <div className="grid gap-4">
-        <div className="flex flex-wrap gap-2">
-          {(
-            [
-              ["transactions", "Transactions"],
-              ["contacts", "Contacts"],
-              ["vault", "Vault backup"],
-            ] as const
-          ).map(([id, name]) => (
-            <button key={id} type="button" className={`min-h-11 rounded-full px-4 text-sm ${tab === id ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setTab(id)}>
-              {name}
-            </button>
-          ))}
-        </div>
-        {tab === "transactions" ? (
-          <Card title="Activity on this device">
-            <p className="text-sm text-muted">History, memos, and signed 1Click payloads stay in encrypted browser storage.</p>
-            {!address && pocket.mode === "external" ? <Notice>Connect the wallet that unlocked the pocket.</Notice> : null}
-            {pocket.mode === "local" && !pocket.local.unlocked ? <Notice>Unlock the private pocket to see activity saved on this device.</Notice> : null}
-            {rows.length === 0 ? <Notice>No local activity yet.</Notice> : null}
-            <ul className="grid gap-2">
-              {rows.map((row) => (
-                <li key={row.id} className="rounded-xl border border-line bg-bg p-3 text-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <strong className="capitalize">{row.kind}</strong>
-                    <span className="text-muted">{new Date(row.createdAt).toLocaleString()}</span>
-                  </div>
-                  <div className="discreet mt-1">
-                    {shownAmount(row.amount)} {row.symbol} · {row.status ?? "recorded"}
-                    {row.kind === "cash" && row.counterparty && claimed[row.counterparty.toLowerCase()] ? (
-                      <span className="ml-2 text-muted">Claimed</span>
-                    ) : null}
-                  </div>
-                  {row.memo ? <div className="discreet text-muted">{row.memo}</div> : null}
-                  {row.txHash ? <div className="mt-1 break-all font-mono text-xs">{row.txHash}</div> : null}
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {row.txHash ? (
-                      <button type="button" className="min-h-11 rounded-full border border-line px-3" onClick={() => setProofHash(row.txHash ?? "")}>
-                        Open proof card
-                      </button>
-                    ) : null}
-                    {row.kind === "payout" ? <Primary onClick={() => exportReceipt(row)}>Payment receipt</Primary> : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-            {links.filter((link) => link.privateKey).map((link) => {
-              const swept = Boolean(link.counterparty && claimed[link.counterparty.toLowerCase()]);
-              return (
-              <div key={link.id} className="rounded-xl border border-line p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm">Cash link · {shownAmount(link.amount)} {link.symbol}</p>
-                  {swept ? <span className="rounded-full border border-line px-2 py-1 text-xs text-muted">Claimed</span> : null}
-                </div>
-                <MaskedLink url={`${typeof window === "undefined" ? "" : window.location.origin}/claim#${link.privateKey}`} />
-                {swept ? null : (
-                  <button type="button" className="mt-2 min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => { window.location.href = `/claim#${link.privateKey}`; }}>
-                    Reclaim
-                  </button>
-                )}
-              </div>
-              );
-            })}
-          </Card>
-        ) : null}
-        {tab === "contacts" ? (
-          <Card title="Encrypted contacts">
-            <Field label="Label">
-              <input className={inputClass} value={label} onChange={(event) => setLabel(event.target.value)} />
-            </Field>
-            <Field label="Address">
-              <input className={inputClass} value={contactAddress} onChange={(event) => setContactAddress(event.target.value)} />
-            </Field>
-            <Field label="Chain">
-              <input className={inputClass} value={contactChain} onChange={(event) => setContactChain(event.target.value)} />
-            </Field>
-            <Field label="Note">
-              <input className={`${inputClass} discreet`} value={contactNote} onChange={(event) => setContactNote(event.target.value)} />
-            </Field>
-            <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={async () => {
-              if (!label || !contactAddress) return;
-              const record = { id: crypto.randomUUID(), label, address: contactAddress, chain: contactChain, note: contactNote };
-              if (pocket.mode === "local") {
-                await saveLocalContact(record);
-                setContacts(listLocalContacts());
-              } else {
-                const signature = readUnlockSignature();
-                if (!address || !signature) return;
-                await saveContact(signature, address.toLowerCase(), record);
-                setContacts(await listContacts(signature, address.toLowerCase()));
-              }
-              setLabel("");
-              setContactAddress("");
-              setContactNote("");
-            }}>
-              Save contact
-            </button>
-            <ul className="grid gap-1 text-sm">
-              {contacts.map((contact) => (
-                <li key={contact.id}>{contact.label} · {contact.chain}</li>
-              ))}
-            </ul>
-          </Card>
-        ) : null}
-        {tab === "vault" ? (
-          <Card title="Encrypted vault backup">
-            <p className="text-sm text-muted">
-              {pocket.mode === "local"
-                ? "A private-pocket file opens with its passphrase only. AES-256-GCM protects the saved backup. The pocket still signs with a standard ERC-191 key."
-                : "A connected-wallet file holds history only. Import it with that wallet. The passphrase never leaves this browser."}
-            </p>
-            {pocket.mode === "local" && pocket.local.backupDirty ? <p className="text-sm text-muted">Backup outdated</p> : null}
-            {pocket.mode === "local" ? (
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={async () => {
-                  hidePasswords();
-                  try {
-                    const file = await exportLocalVault();
-                    downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
-                  } catch (reason) {
-                    setError(messageFrom(reason));
-                  }
-                }}>
-                  Export .vpvault
-                </button>
-                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => setReveal(true)}>
-                  Show recovery key
-                </button>
-              </div>
-            ) : (
-            <>
-            <Field label="Export passphrase">
-              <PassphraseInput value={exportPass} onChange={setExportPass} shown={showExport} onToggle={() => setShowExport((value) => !value)} />
-              <PassphraseChecklist value={exportPass} />
-            </Field>
-            <Field label="Repeat passphrase">
-              <PassphraseInput value={exportAgain} onChange={setExportAgain} shown={showExportAgain} onToggle={() => setShowExportAgain((value) => !value)} />
-              {exportAgain.length > 0 && exportAgain !== exportPass ? <p className="mt-1 text-sm text-danger">Passphrases do not match.</p> : null}
-            </Field>
-            <Field label="Import passphrase">
-              <PassphraseInput value={importPass} onChange={setImportPass} shown={showImport} onToggle={() => setShowImport((value) => !value)} />
-            </Field>
-            <VaultFilePicker
-              fileName={importName}
-              onSelect={(backup, name) => {
-                setImportBackup(backup);
-                setImportName(name);
-                setError("");
-              }}
-              onInvalid={(message) => {
-                setImportBackup(null);
-                setImportName("");
-                setError(message);
-              }}
+      <div className="grid items-start gap-6 lg:grid-cols-12">
+        <div className="grid gap-4 lg:col-span-7">
+          <section className="rounded-xl border border-line bg-surface p-5 sm:p-6">
+            <Segmented
+              value={tab}
+              onChange={(id) => setTab(id === "contacts" ? "contacts" : id === "vault" ? "vault" : "transactions")}
+              options={[
+                { id: "transactions", label: "Transactions" },
+                { id: "contacts", label: "Contacts" },
+                { id: "vault", label: "Vault & Backup" },
+              ]}
             />
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm disabled:opacity-50" disabled={!exportReady} onClick={async () => {
-                hidePasswords();
-                const signature = readUnlockSignature();
-                if (!address || !signature || !exportReady) {
-                  setError("Unlock the pocket before exporting.");
-                  return;
-                }
-                const file = await exportVault(signature, address.toLowerCase(), exportPass);
-                downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
-              }}>
-                Export .vpvault
-              </button>
-              <button
-                type="button"
-                className="min-h-11 rounded-full border border-line px-3 text-sm disabled:opacity-50"
-                disabled={!importBackup || !importPass}
-                onClick={async () => {
-                  hidePasswords();
-                  const signature = readUnlockSignature();
-                  if (!address || !signature || !importBackup) return;
-                  try {
-                    if (isPocketEnvelope(importBackup)) {
-                      setError("This file is a private pocket. Unlock it from Private pocket, not the connected-wallet backup.");
-                      return;
-                    }
-                    await importVault(signature, address.toLowerCase(), importBackup, importPass);
-                    setRows(await listActivity(signature, address.toLowerCase()));
-                    setImportBackup(null);
-                    setImportName("");
-                    setError("");
-                  } catch (reason) {
-                    setError(messageFrom(reason));
-                  }
-                }}
-              >
-                Import .vpvault
-              </button>
-            </div>
-            </>
-            )}
-            {reveal ? (
-              <div className="grid gap-2 rounded-xl border border-line p-3">
-                <p className="text-sm">Anyone who copies this key can move the pocket. It is not written into a receipt.</p>
-                {revealed ? <p className="break-all font-mono text-xs">{revealed}</p> : (
-                  <Primary onClick={() => setRevealed(peekLocalKey() ?? "")}>Show the key</Primary>
-                )}
-                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => { setReveal(false); setRevealed(""); }}>
-                  Hide
-                </button>
+            {tab === "transactions" ? (
+              <div className="mt-5 grid gap-3">
+                <p className="text-sm text-secondary">History, memos, and signed 1Click payloads stay in encrypted browser storage.</p>
+                {!address && pocket.mode === "external" ? <Notice>Connect the wallet that unlocked the pocket.</Notice> : null}
+                {pocket.mode === "local" && !pocket.local.unlocked ? <Notice>Unlock the private pocket to see activity saved on this device.</Notice> : null}
+                {rows.length === 0 ? <p className="text-sm text-secondary">No local activity yet.</p> : null}
+                <ul className="grid gap-2">
+                  {rows.map((row) => {
+                    const tone = statusTone(row.status);
+                    return (
+                      <li key={row.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3 text-sm">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="capitalize">{row.kind} · <span className="discreet font-mono tabular-nums">{shownAmount(row.amount)} {row.symbol}</span></p>
+                            {row.memo ? <p className="discreet mt-1 text-xs text-muted">{row.memo}</p> : null}
+                          </div>
+                          <div className="flex shrink-0 flex-col items-end gap-1">
+                            <span className={tone.className}>{tone.label}</span>
+                            <span className="font-mono text-[11px] tabular-nums text-muted">{new Date(row.createdAt).toLocaleString()}</span>
+                          </div>
+                        </div>
+                        {row.kind === "cash" && row.counterparty && claimed[row.counterparty.toLowerCase()] ? <p className="mt-1 text-xs text-muted">Claimed</p> : null}
+                        {row.txHash ? <div className="mt-2"><HashCopy value={row.txHash} /></div> : null}
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {row.txHash ? (
+                            <button type="button" className={secondary} onClick={() => setProofHash(row.txHash ?? "")}>Proof card</button>
+                          ) : null}
+                          {row.kind === "payout" ? (
+                            <button type="button" className={secondary} onClick={() => exportReceipt(row)}>Receipt</button>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {links.filter((link) => link.privateKey).map((link) => {
+                  const swept = Boolean(link.counterparty && claimed[link.counterparty.toLowerCase()]);
+                  return (
+                    <div key={link.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm">Cash link · <span className="discreet font-mono tabular-nums">{shownAmount(link.amount)} {link.symbol}</span></p>
+                        {swept ? <span className="tag text-muted">Claimed</span> : null}
+                      </div>
+                      <div className="mt-2">
+                        <MaskedLink url={`${typeof window === "undefined" ? "" : window.location.origin}/claim#${link.privateKey}`} />
+                      </div>
+                      {swept ? null : (
+                        <button type="button" className={`mt-2 ${secondary}`} onClick={() => { window.location.href = `/claim#${link.privateKey}`; }}>
+                          Reclaim
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             ) : null}
-          </Card>
-        ) : null}
-        {error ? <Notice tone="danger">{error}</Notice> : null}
-        {proofHash ? <ProofCard userAddress={address} initialHash={proofHash} auto onClose={() => setProofHash("")} /> : null}
+            {tab === "contacts" ? (
+              <div className="mt-5 grid gap-3">
+                <Field label="Label">
+                  <input className={inputClass} value={label} onChange={(event) => setLabel(event.target.value)} />
+                </Field>
+                <Field label="Address">
+                  <input className={inputClass} value={contactAddress} onChange={(event) => setContactAddress(event.target.value)} />
+                </Field>
+                <Field label="Chain">
+                  <input className={inputClass} value={contactChain} onChange={(event) => setContactChain(event.target.value)} />
+                </Field>
+                <Field label="Note">
+                  <input className={`${inputClass} discreet`} value={contactNote} onChange={(event) => setContactNote(event.target.value)} />
+                </Field>
+                <Primary type="button" onClick={async () => {
+                  if (!label || !contactAddress) return;
+                  const record = { id: crypto.randomUUID(), label, address: contactAddress, chain: contactChain, note: contactNote };
+                  if (pocket.mode === "local") {
+                    await saveLocalContact(record);
+                    setContacts(listLocalContacts());
+                  } else {
+                    const signature = readUnlockSignature();
+                    if (!address || !signature) return;
+                    await saveContact(signature, address.toLowerCase(), record);
+                    setContacts(await listContacts(signature, address.toLowerCase()));
+                  }
+                  setLabel("");
+                  setContactAddress("");
+                  setContactNote("");
+                }}>
+                  Save contact
+                </Primary>
+                <ul className="grid gap-2 text-sm">
+                  {contacts.map((contact) => (
+                    <li key={contact.id} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#1B1E23] px-3 py-2">
+                      <span>{contact.label}</span>
+                      <span className="text-xs text-muted">{contact.chain}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {tab === "vault" ? (
+              <div className="mt-5 grid gap-4">
+                <div className="rounded-xl border border-[rgba(212,175,106,0.4)] bg-[#1B1E23] p-4">
+                  <p className="text-sm font-medium">v3 AES-GCM .vpvault</p>
+                  <p className="mt-1 text-sm text-secondary">
+                    {pocket.mode === "local"
+                      ? "A new backup binds the file header as additional data. The passphrase never leaves this browser. The pocket still signs with a standard ERC-191 key."
+                      : "A connected-wallet file holds history only. Import it with that wallet. The passphrase never leaves this browser."}
+                  </p>
+                </div>
+                {pocket.mode === "local" && pocket.local.backupDirty ? <p className="text-sm text-warn">Backup outdated</p> : null}
+                {pocket.mode === "local" ? (
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className="inline-flex h-10 items-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover" onClick={() => void downloadPocketVault()}>
+                      Export .vpvault
+                    </button>
+                    <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => setReveal(true)}>
+                      Show recovery key
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <Field label="Export passphrase">
+                      <PassphraseInput value={exportPass} onChange={setExportPass} shown={showExport} onToggle={() => setShowExport((value) => !value)} />
+                      <PassphraseChecklist value={exportPass} />
+                    </Field>
+                    <Field label="Repeat passphrase">
+                      <PassphraseInput value={exportAgain} onChange={setExportAgain} shown={showExportAgain} onToggle={() => setShowExportAgain((value) => !value)} />
+                      {exportAgain.length > 0 && exportAgain !== exportPass ? <p className="mt-1 text-sm text-danger">Passphrases do not match.</p> : null}
+                    </Field>
+                    <Field label="Import passphrase">
+                      <PassphraseInput value={importPass} onChange={setImportPass} shown={showImport} onToggle={() => setShowImport((value) => !value)} />
+                    </Field>
+                    <VaultFilePicker
+                      fileName={importName}
+                      onSelect={(backup, name) => {
+                        setImportBackup(backup);
+                        setImportName(name);
+                        setError("");
+                      }}
+                      onInvalid={(message) => {
+                        setImportBackup(null);
+                        setImportName("");
+                        setError(message);
+                      }}
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" className="inline-flex h-10 items-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-50" disabled={!exportReady} onClick={async () => {
+                        hidePasswords();
+                        const signature = readUnlockSignature();
+                        if (!address || !signature || !exportReady) {
+                          setError("Unlock the pocket before exporting.");
+                          return;
+                        }
+                        const file = await exportVault(signature, address.toLowerCase(), exportPass);
+                        downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
+                      }}>
+                        Export .vpvault
+                      </button>
+                      <button
+                        type="button"
+                        className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C] disabled:opacity-50"
+                        disabled={!importBackup || !importPass}
+                        onClick={async () => {
+                          hidePasswords();
+                          const signature = readUnlockSignature();
+                          if (!address || !signature || !importBackup) return;
+                          try {
+                            if (isPocketEnvelope(importBackup)) {
+                              setError("This file is a private pocket. Unlock it from Private pocket, not the connected-wallet backup.");
+                              return;
+                            }
+                            await importVault(signature, address.toLowerCase(), importBackup, importPass);
+                            setRows(await listActivity(signature, address.toLowerCase()));
+                            setImportBackup(null);
+                            setImportName("");
+                            setError("");
+                          } catch (reason) {
+                            setError(messageFrom(reason));
+                          }
+                        }}
+                      >
+                        Import .vpvault
+                      </button>
+                    </div>
+                  </>
+                )}
+                {reveal ? (
+                  <div className="grid gap-2 rounded-xl border border-white/10 bg-[#1B1E23] p-3">
+                    <p className="text-sm">Anyone who copies this key can move the pocket. It is not written into a receipt.</p>
+                    {revealed ? <p className="break-all font-mono text-xs">{revealed}</p> : (
+                      <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm" onClick={() => setRevealed(peekLocalKey() ?? "")}>Show the key</button>
+                    )}
+                    <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm" onClick={() => { setReveal(false); setRevealed(""); }}>
+                      Hide
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+          {error ? <Notice tone="danger">{error}</Notice> : null}
+        </div>
+        <aside className="grid gap-4 lg:sticky lg:top-20 lg:col-span-5">
+          <PocketBalances />
+          <section className="rounded-xl border border-line bg-surface p-5">
+            <h2 className="text-base font-medium">Pocket security</h2>
+            <dl className="mt-4 grid gap-2 text-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-secondary">Address</dt>
+                <dd className="font-mono text-xs">{pocketAddress ? `${pocketAddress.slice(0, 6)}…${pocketAddress.slice(-4)}` : "Locked"}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-secondary">On this device</dt>
+                <dd className="text-right">Encrypted in this browser</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-secondary">Backup</dt>
+                <dd className={backupReady ? "text-ok" : "text-warn"}>{pocket.mode === "local" ? (backupReady ? "Up to date" : "Backup recommended") : "Wallet history"}</dd>
+              </div>
+            </dl>
+            {pocket.mode === "local" ? (
+              <button type="button" className="mt-4 inline-flex h-10 items-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover" onClick={() => void downloadPocketVault()}>
+                Export .vpvault
+              </button>
+            ) : (
+              <button type="button" className="mt-4 h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => setTab("vault")}>
+                Export .vpvault
+              </button>
+            )}
+          </section>
+        </aside>
       </div>
+      {proofHash ? <ProofCard userAddress={address} initialHash={proofHash} auto onClose={() => setProofHash("")} /> : null}
     </Shell>
   );
 }

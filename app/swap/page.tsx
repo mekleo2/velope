@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { LimitOrders } from "@/components/limit-orders";
+import { LimitOrderForm, LimitOrderProvider, ActiveLimitOrders } from "@/components/limit-orders";
 import { useActivePocket } from "@/components/pocket-mode";
 import { QuotePreview } from "@/components/quote-preview";
 import { TokenCombobox } from "@/components/token-combobox";
-import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
+import { PocketBalances } from "@/components/balances";
+import { Field, Notice, Primary, Segmented, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
+import { findSwapToken } from "@/lib/client/invoice";
 import { formatDisplay, formatPretty, formatUnits, parseBalances, parseTokens, parseUnits, pollStatus, quoteOf, requestBalanceRefresh, signIntent, spendableBalances, BALANCE_REFRESH, type PocketBalance } from "@/lib/client/pocket";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
 import { saveActiveRecord } from "@/lib/client/localPocket";
@@ -72,6 +74,25 @@ export default function SwapPage() {
   const sourceBalance = balances.find((row) => row.assetId === fromId);
   const totalPct = weights.reduce((sum, weight) => sum + weight, 0);
   const previews = sourceBalance ? tranchePreviews(amount, weights, sourceBalance.decimals) : weights.map(() => "");
+  const quick = [
+    ["BNB", ["bsc"]],
+    ["USDT", ["bsc"]],
+    ["USDC", ["bsc"]],
+    ["ETH", ["eth", "ethereum"]],
+    ["SOL", ["sol", "solana"]],
+    ["BTC", ["btc", "bitcoin"]],
+  ] as const;
+
+  function prepareTranches() {
+    try {
+      if (!sourceBalance) throw new Error("Choose the pocket asset first.");
+      setTranches(splitAmounts(amount, weights, sourceBalance.decimals));
+      setTrancheIndex(0);
+      setError("");
+    } catch (reason) {
+      setError(messageFrom(reason));
+    }
+  }
 
   async function swap() {
     if (!address) return;
@@ -150,104 +171,137 @@ export default function SwapPage() {
     }
   }
 
+  const workspace = (
+    <div className="grid items-start gap-6 lg:grid-cols-12">
+      <div className="lg:col-span-7">
+        <section className="rounded-xl border border-line bg-surface p-5 sm:p-6">
+          <Segmented
+            value={mode}
+            onChange={(id) => setMode(id === "limit" ? "limit" : "market")}
+            options={[
+              { id: "market", label: "Market Swap" },
+              { id: "limit", label: "Limit Orders" },
+            ]}
+          />
+          {mode === "limit" ? <LimitOrderForm /> : (
+            <div className="mt-5 grid gap-4">
+              <div className="rounded-xl bg-[#1B1E23] p-4">
+                <p className="text-xs text-secondary">From</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {quick.map(([label]) => {
+                    const held = balances.find((row) => row.symbol.toUpperCase() === label);
+                    return (
+                      <button key={label} type="button" disabled={!held} className={`h-8 rounded-lg border px-2.5 text-xs disabled:opacity-40 ${fromId && held?.assetId === fromId ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`} onClick={() => held && setFromId(held.assetId)}>
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <select className={`${inputClass} mt-3`} value={fromId} onChange={(event) => setFromId(event.target.value)}>
+                  <option value="">Choose</option>
+                  {balances.map((row) => (
+                    <option key={row.assetId} value={row.assetId}>
+                      {row.symbol} · {formatDisplay(row.raw, row.decimals)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="rounded-xl bg-[#1B1E23] p-4">
+                <p className="text-xs text-secondary">To</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {quick.map(([label, chains]) => {
+                    const token = findSwapToken(tokens, label, [...chains]);
+                    const id = token && token.assetId !== fromId ? token.assetId : undefined;
+                    return (
+                      <button key={label} type="button" disabled={!id} className={`h-8 rounded-lg border px-2.5 text-xs disabled:opacity-40 ${id && toId === id ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`} onClick={() => id && setToId(id)}>
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-3">
+                  <TokenCombobox variant="destination" tokens={tokens} value={toId} exclude={fromId} onChange={setToId} showPills={false} />
+                </div>
+              </div>
+              <Field label="Amount">
+                <div className="flex gap-2">
+                  <input className={`${inputClass} discreet`} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+                  <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={() => {
+                    const source = balances.find((row) => row.assetId === fromId);
+                    if (source) setAmount(formatUnits(source.raw, source.decimals));
+                  }}>
+                    Max
+                  </button>
+                </div>
+              </Field>
+              <div className="rounded-xl border border-white/10">
+                <button type="button" className="flex h-11 w-full items-center justify-between px-3 text-sm" onClick={() => setSplitOn((value) => !value)} aria-expanded={splitOn}>
+                  <span>Privacy split (Split-entry)</span>
+                  <span className="text-secondary">{splitOn ? "▴" : "▾"}</span>
+                </button>
+                {splitOn ? (
+                  <div className="grid gap-3 border-t border-white/10 p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {[2, 3, 4, 5].map((count) => (
+                        <button key={count} type="button" className={`h-8 rounded-lg border px-2.5 text-xs ${weights.length === count ? "border-emerald-400/40 bg-[#22262C] text-emerald-200" : "border-white/10 text-secondary"}`} onClick={() => { setWeights(defaultWeights(count)); setTranches([]); }}>
+                          {count}
+                        </button>
+                      ))}
+                      <span className={`tag ${Math.abs(totalPct - 100) <= 0.05 ? "border-emerald-400/40 text-ok" : "text-warn"}`}>
+                        {Number.isInteger(totalPct) ? totalPct : totalPct.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+                      {weights.map((weight, index) => (
+                        <label key={index} className="text-xs text-muted">
+                          {index + 1}
+                          <input className={`${inputClass} mt-1`} value={String(weight)} onChange={(event) => {
+                            setTranches([]);
+                            setWeights((current) => current.map((item, itemIndex) => itemIndex === index ? Number(event.target.value) : item));
+                          }} />
+                          <span className="mt-1 block discreet">{previews[index] ? `≈ ${previews[index]} ${sourceBalance?.symbol ?? ""}` : "—"}</span>
+                        </label>
+                      ))}
+                    </div>
+                    {tranches.length ? (
+                      <p className="text-sm text-secondary">Next: Tranche {trancheIndex + 1} of {tranches.length} — {formatPretty(tranches[trancheIndex] ?? "")} {sourceBalance?.symbol ?? ""} ({weights[trancheIndex]}%)</p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+              {splitOn && !tranches.length ? (
+                <Primary type="button" onClick={prepareTranches}>Preview tranches</Primary>
+              ) : (
+                <Primary disabled={!address || busy} onClick={swap}>
+                  {tranches.length ? `Review tranche ${trancheIndex + 1}` : "Review swap"}
+                </Primary>
+              )}
+              {note ? <Notice tone="ok">{note}</Notice> : null}
+              {error ? <Notice tone="danger">{error}</Notice> : null}
+            </div>
+          )}
+        </section>
+      </div>
+      <aside className="grid gap-4 lg:sticky lg:top-20 lg:col-span-5">
+        <PocketBalances />
+        {mode === "limit" ? <ActiveLimitOrders /> : (
+          <section className="rounded-xl border border-line bg-surface p-5">
+            <h2 className="text-base font-medium">Private swap</h2>
+            <ul className="mt-4 grid gap-2 text-sm text-secondary">
+              <li>Off-chain settlement inside the pocket.</li>
+              <li>Refunds stay in the pocket.</li>
+              <li className="text-ok">0 BSC gas.</li>
+            </ul>
+            {sourceBalance ? <p className="discreet mt-4 font-mono text-sm tabular-nums">{formatDisplay(sourceBalance.raw, sourceBalance.decimals)} {sourceBalance.symbol} available</p> : null}
+          </section>
+        )}
+      </aside>
+    </div>
+  );
+
   return (
     <Shell>
-      <div className="grid gap-4">
-        <Card title="Private swap">
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={`min-h-11 rounded-full px-4 text-sm ${mode === "market" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setMode("market")}>
-            Market Swap
-          </button>
-          <button type="button" className={`min-h-11 rounded-full px-4 text-sm ${mode === "limit" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setMode("limit")}>
-            Limit Orders
-          </button>
-        </div>
-        {mode === "limit" ? <LimitOrders /> : null}
-        {mode === "market" ? (
-        <>
-        <p className="text-sm text-muted">
-          Rebalance assets already in the pocket. Refunds stay in the pocket. One signature, zero BSC gas.
-        </p>
-        <Field label="From">
-          <select className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
-            <option value="">Choose</option>
-            {balances.map((row) => (
-              <option key={row.assetId} value={row.assetId}>
-                {row.symbol} · {formatDisplay(row.raw, row.decimals)}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="To">
-          <TokenCombobox variant="destination" tokens={tokens} value={toId} exclude={fromId} onChange={setToId} />
-        </Field>
-        <Field label="Amount">
-          <div className="flex gap-2">
-            <input className={`${inputClass} discreet`} value={amount} onChange={(event) => setAmount(event.target.value)} />
-            <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => {
-              const source = balances.find((row) => row.assetId === fromId);
-              if (source) setAmount(formatUnits(source.raw, source.decimals));
-            }}>
-              Max
-            </button>
-          </div>
-        </Field>
-        <button type="button" className={`min-h-11 rounded-full border px-3 text-sm ${splitOn ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setSplitOn((value) => !value)}>
-              Split-entry
-            </button>
-            {splitOn ? (
-              <div className="grid gap-3 rounded-xl border border-line p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  {[2, 3, 4, 5].map((count) => (
-                    <button key={count} type="button" className={`min-h-11 rounded-full border px-3 text-sm ${weights.length === count ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => { setWeights(defaultWeights(count)); setTranches([]); }}>
-                      {count}
-                    </button>
-                  ))}
-                  <span className={`rounded-full px-3 py-2 text-sm ${Math.abs(totalPct - 100) <= 0.05 ? "border border-ok text-ok" : "bg-accent text-accent-ink"}`}>
-                    Total: {Number.isInteger(totalPct) ? totalPct : totalPct.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
-                  {weights.map((weight, index) => (
-                    <label key={index} className="text-xs text-muted">
-                      {index + 1}
-                      <input className={`${inputClass} mt-1`} value={String(weight)} onChange={(event) => {
-                        setTranches([]);
-                        setWeights((current) => current.map((item, itemIndex) => itemIndex === index ? Number(event.target.value) : item));
-                      }} />
-                      <span className="mt-1 block discreet">{previews[index] ? `≈ ${previews[index]} ${sourceBalance?.symbol ?? ""}` : "—"}</span>
-                    </label>
-                  ))}
-                </div>
-                {!tranches.length ? (
-                  <Primary type="button" onClick={() => {
-                    try {
-                      if (!sourceBalance) throw new Error("Choose the pocket asset first.");
-                      setTranches(splitAmounts(amount, weights, sourceBalance.decimals));
-                      setTrancheIndex(0);
-                      setError("");
-                    } catch (reason) {
-                      setError(messageFrom(reason));
-                    }
-                  }}>
-                    Prepare tranches
-                  </Primary>
-                ) : (
-                  <p className="text-sm">Next: Tranche {trancheIndex + 1} of {tranches.length} — {formatPretty(tranches[trancheIndex] ?? "")} {sourceBalance?.symbol ?? ""} ({weights[trancheIndex]}%)</p>
-                )}
-              </div>
-            ) : null}
-        {splitOn && !tranches.length ? null : (
-        <Primary disabled={!address || busy} onClick={swap}>
-          {tranches.length ? `Review tranche ${trancheIndex + 1}` : "Review swap"}
-        </Primary>
-        )}
-        {note ? <Notice tone="ok">{note}</Notice> : null}
-        {error ? <Notice tone="danger">{error}</Notice> : null}
-        </>
-        ) : null}
-      </Card>
-      </div>
+      {mode === "limit" ? <LimitOrderProvider>{workspace}</LimitOrderProvider> : workspace}
       {pending ? (
         <QuotePreview
           fromSymbol={sourceBalance?.symbol ?? ""}

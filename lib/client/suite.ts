@@ -76,14 +76,14 @@ const STABLES = new Set(["USDT", "USDC", "DAI", "BUSD", "FDUSD"]);
 export function feeLine(fromSymbol: string, toSymbol: string) {
   const same = fromSymbol.toUpperCase() === toSymbol.toUpperCase();
   const stable = STABLES.has(fromSymbol.toUpperCase()) && STABLES.has(toSymbol.toUpperCase());
-  if (same || stable) return "Partner fee 0.01% (1 bp) on this stable or same-asset route. Velope adds 0%.";
-  return "Partner fee 0.20% (20 bps). Velope adds 0% during beta.";
+  if (same || stable) return "1Click fee 0.01% on this stable or same-asset route. Velope adds 0%.";
+  return "1Click fee 0.20%. Velope adds 0% during beta.";
 }
 
 export function feeSummary(fromSymbol: string, toSymbol: string) {
   const same = fromSymbol.toUpperCase() === toSymbol.toUpperCase();
   const stable = STABLES.has(fromSymbol.toUpperCase()) && STABLES.has(toSymbol.toUpperCase());
-  return `Partner fee: ${same || stable ? "0.01% (1 bp)" : "0.20% (20 bps)"} · Velope fee: 0%`;
+  return `1Click fee: ${same || stable ? "0.01%" : "0.20%"} · Velope fee: 0%`;
 }
 
 export type InvoicePayload = {

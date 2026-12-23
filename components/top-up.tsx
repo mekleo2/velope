@@ -380,12 +380,12 @@ export function TopUpCard({
   const body = (
     <>
       {mode ? null : isConnected && wallet ? (
-        <div className="flex flex-wrap gap-1 rounded-lg bg-surface-2 p-1">
-          <button type="button" className={`seg flex-1 ${source === "private" ? "seg-on" : ""}`} onClick={() => setSource("private")}>
-            From private balance (0 gas)
+        <div className="flex flex-nowrap gap-1 rounded-lg bg-surface-2 p-1">
+          <button type="button" className={`seg min-w-0 flex-1 whitespace-nowrap px-2 text-xs sm:px-3 sm:text-sm ${source === "private" ? "seg-on" : ""}`} onClick={() => setSource("private")}>
+            Private balance (0 gas)
           </button>
-          <button type="button" className={`seg flex-1 ${source === "bsc" ? "seg-on" : ""}`} onClick={() => setSource("bsc")}>
-            From BSC wallet
+          <button type="button" className={`seg min-w-0 flex-1 whitespace-nowrap px-2 text-xs sm:px-3 sm:text-sm ${source === "bsc" ? "seg-on" : ""}`} onClick={() => setSource("bsc")}>
+            BSC wallet
           </button>
         </div>
       ) : null}

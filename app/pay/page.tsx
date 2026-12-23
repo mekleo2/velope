@@ -10,7 +10,9 @@ import { ScanQrButton } from "@/components/scan-qr-button";
 import { MaskedLink } from "@/components/masked-link";
 import { CopyButton } from "@/components/feedback";
 import { QrFrame } from "@/components/qr-frame";
-import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
+import { PocketBalances } from "@/components/balances";
+import { UnlockPocketCard, useActivePocket } from "@/components/pocket-mode";
+import { Field, Notice, Primary, Segmented, Shell, Card, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { bscToken, networkLabel } from "@/lib/client/invoice";
 import { formatWalletError } from "@/lib/client/wallet-error";
@@ -31,7 +33,6 @@ import {
 import { listLocalActivity, listLocalContacts, pauseAutoLock, resumeAutoLock, saveActiveRecord } from "@/lib/client/localPocket";
 import { readUnlockSignature } from "@/lib/client/session";
 import { QuotePreview, type ReviewPhase, type SentPayment } from "@/components/quote-preview";
-import { useActivePocket } from "@/components/pocket-mode";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
 import { bnbAmountForUsd, bnbToken, decodeFragment, exactBaseUnits, hygieneCheck, parseCsv, PAYOUT_CHAINS, tokensForChain, type InvoicePayload } from "@/lib/client/suite";
 import { listActivity, listContacts } from "@/lib/client/vault";
@@ -61,6 +62,12 @@ function requestLabel(source: RequestSource) {
   if (source === "eip681") return "EIP-681 payment QR loaded";
   if (source === "address") return "Wallet QR loaded";
   return "Velope payment QR loaded";
+}
+
+function shortPay(value: string) {
+  const trimmed = value.trim();
+  if (!/^0x[a-fA-F0-9]{40}$/.test(trimmed)) return trimmed || "—";
+  return `${trimmed.slice(0, 6)}…${trimmed.slice(-4)}`;
 }
 
 function asSource(value: string | null | undefined): RequestSource {
@@ -217,7 +224,8 @@ function InvoiceScreen({ invoice }: { invoice: InvoicePayload }) {
 
 function PayoutScreen() {
   const router = useRouter();
-  const { address, signMessageAsync, mode } = useActivePocket();
+  const pocket = useActivePocket();
+  const { address, signMessageAsync, mode } = pocket;
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [balances, setBalances] = useState<PocketBalance[]>([]);
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
@@ -241,6 +249,8 @@ function PayoutScreen() {
   const [requestLoaded, setRequestLoaded] = useState(false);
   const [requestSource, setRequestSource] = useState<RequestSource>("velope");
   const [requestWarning, setRequestWarning] = useState("");
+  const [payTab, setPayTab] = useState<"send" | "batch" | "cash">("send");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const appliedRequest = useRef("");
   const pendingSearch = useRef<string | null>(null);
 
@@ -370,6 +380,11 @@ function PayoutScreen() {
     window.addEventListener("velope-payment-request", onRequest);
     return () => window.removeEventListener("velope-payment-request", onRequest);
   }, [tokens]);
+
+  const advancedActive = chain !== "bsc" || gasUsd !== 0 || exact || splitOn || Boolean(rows[0]?.memo);
+  useEffect(() => {
+    if (advancedActive) setAdvancedOpen(true);
+  }, [advancedActive]);
 
   const destinations = tokensForChain(tokens, chain);
   const from = balances.find((row) => row.assetId === fromId);
@@ -603,167 +618,292 @@ function PayoutScreen() {
     }
   }
 
+  const locked = mode === "local" && pocket.local.ready && !pocket.local.unlocked;
+  const modeName = payTab === "batch" ? "Batch" : payTab === "cash" ? "Cash Link" : "Send";
+  const summaryAmount = payTab === "cash" ? cashAmount : rows[0]?.amount || "";
+  const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
+  const choice = (active: boolean) => `h-8 rounded-lg border px-2.5 text-xs ${active ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`;
+
   return (
     <Shell>
-      <Card title="Pay out">
-        <p className="text-sm text-muted">Each recipient is a separate signature, up to 10. Refunds stay in the pocket.</p>
-        <Field label="From">
-          <select className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
-            <option value="">Choose</option>
-            {balances.map((row) => (
-              <option key={row.assetId} value={row.assetId}>
-                {row.symbol} · {formatDisplay(row.raw, row.decimals)}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Recipient chain">
-          <select className={inputClass} value={chain} onChange={(event) => setChain(event.target.value)}>
-            {PAYOUT_CHAINS.map((entry) => (
-              <option key={entry.id} value={entry.id}>{entry.label}</option>
-            ))}
-          </select>
-        </Field>
-        <Field label="They receive">
-          <select className={inputClass} value={destId} onChange={(event) => setDestId(event.target.value)}>
-            <option value="">Choose</option>
-            {destinations.map((token) => (
-              <option key={token.assetId} value={token.assetId}>{token.symbol}</option>
-            ))}
-          </select>
-        </Field>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={`min-h-11 rounded-full border px-4 text-sm ${!exact ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setExact(false)}>
-            Spend this amount
-          </button>
-          <button type="button" className={`min-h-11 rounded-full border px-4 text-sm ${exact ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setExact(true)}>
-            Exact recipient amount
-          </button>
-        </div>
-        <div className="grid gap-2">
-          <span className="text-sm text-muted">Include gas drop</span>
-          <div className="flex flex-wrap gap-2 text-sm">
-          {[0, 2, 3, 5].map((usd) => (
-            <button key={usd} type="button" className={`min-h-11 rounded-full border px-3 ${gasUsd === usd ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setGasUsd(usd as 0 | 2 | 3 | 5)}>
-              {usd === 0 ? "Off" : `$${usd} BNB`}
-            </button>
-          ))}
-          </div>
-        </div>
-        <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={fundFresh}>
-          Fund fresh operating wallet
-        </button>
-        {contacts.length > 0 ? (
-          <Field label="Contact">
-            <select className={inputClass} value="" onChange={(event) => update(0, { address: event.target.value })}>
-              <option value="">Choose a saved contact</option>
-              {contacts.map((contact) => (
-                <option key={contact.id} value={contact.address}>{contact.label} · {contact.chain}</option>
-              ))}
-            </select>
-          </Field>
-        ) : null}
-        {requestLoaded ? (
-          <p className="inline-flex min-h-11 w-fit items-center gap-1 rounded-full border border-ok/40 py-1 pl-3 pr-1 text-sm text-ok">
-            {requestLabel(requestSource)}
-            <button type="button" className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-full text-base leading-none" aria-label="Clear payment request" onClick={clearRequest}>
-              ×
-            </button>
-          </p>
-        ) : null}
-        {requestWarning ? <Notice>{requestWarning}</Notice> : null}
-        {rows.map((row, index) => (
-          <div key={index} className="grid gap-2 rounded-xl border border-line p-3">
-            <Field label={`Recipient ${index + 1}`}>
-              <div className="flex gap-2">
-                <input className={inputClass} value={row.address} onChange={(event) => update(index, { address: event.target.value })} placeholder="0x…" />
-                {index === 0 ? <ScanQrButton compact /> : null}
-              </div>
-            </Field>
-            <Field label="Amount">
-              <div className="flex gap-2">
-                <input className={`${inputClass} discreet`} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} />
-                {index === 0 && from ? (
-                  <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => update(0, { amount: formatUnits(from.raw, from.decimals) })}>
-                    Max
+      <div className="grid items-start gap-6 lg:grid-cols-12">
+        <div className="grid gap-4 lg:col-span-7">
+          {locked ? (
+            <UnlockPocketCard
+              title="Unlock pocket to pay"
+              detail={requestLoaded ? `Payment details stay filled in. ${summaryAmount ? `${summaryAmount} ${dest?.symbol ?? ""}`.trim() : "Unlock"} to ${shortPay(rows[0]?.address ?? "")}.` : "The payment details stay filled in. Unlock to review and sign."}
+            />
+          ) : null}
+          <section className="rounded-xl border border-line bg-surface p-5 sm:p-6">
+            <Segmented
+              nowrap
+              value={payTab}
+              onChange={(id) => setPayTab(id === "batch" ? "batch" : id === "cash" ? "cash" : "send")}
+              options={[
+                { id: "send", label: "Send" },
+                { id: "batch", label: "Batch / CSV" },
+                { id: "cash", label: "Cash Link" },
+              ]}
+            />
+            {payTab === "send" ? (
+              <div className="mt-5 grid gap-4">
+                <Field label="Pay from">
+                  <select className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
+                    <option value="">Choose</option>
+                    {balances.map((row) => (
+                      <option key={row.assetId} value={row.assetId}>
+                        {row.symbol} · {formatDisplay(row.raw, row.decimals)}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Recipient">
+                  {requestLoaded ? (
+                    <p className="mb-2 inline-flex h-8 w-fit max-w-full items-center gap-1 rounded-lg border border-white/10 bg-[#1B1E23] pl-2.5 pr-1 text-xs text-secondary">
+                      <span className="truncate">{requestLabel(requestSource)}</span>
+                      <button type="button" className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-sm" aria-label="Clear payment request" onClick={clearRequest}>×</button>
+                    </p>
+                  ) : null}
+                  <div className="flex gap-2">
+                    <input className={inputClass} value={rows[0]?.address ?? ""} onChange={(event) => update(0, { address: event.target.value })} placeholder="0x…" />
+                    <ScanQrButton compact />
+                  </div>
+                  {contacts.length > 0 ? (
+                    <select className={`${inputClass} mt-2`} value="" onChange={(event) => update(0, { address: event.target.value })}>
+                      <option value="">Contacts</option>
+                      {contacts.map((contact) => (
+                        <option key={contact.id} value={contact.address}>{contact.label} · {contact.chain}</option>
+                      ))}
+                    </select>
+                  ) : null}
+                </Field>
+                {requestWarning ? <Notice>{requestWarning}</Notice> : null}
+                <Field label="Amount">
+                  <div className="flex gap-2">
+                    <input className={`${inputClass} discreet`} value={rows[0]?.amount ?? ""} onChange={(event) => update(0, { amount: event.target.value })} placeholder="0.00" />
+                    {from ? (
+                      <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={() => update(0, { amount: formatUnits(from.raw, from.decimals) })}>
+                        Max
+                      </button>
+                    ) : null}
+                  </div>
+                </Field>
+                <div className="rounded-xl border border-white/10">
+                  <button type="button" className="flex h-11 w-full items-center justify-between px-3 text-sm" onClick={() => setAdvancedOpen((value) => !value)} aria-expanded={advancedOpen}>
+                    <span>Advanced options</span>
+                    <span className="text-secondary">{advancedOpen ? "▴" : "▾"}</span>
                   </button>
-                ) : null}
+                  {advancedOpen ? (
+                    <div className="grid gap-3 border-t border-white/10 p-3">
+                      <Field label="Recipient chain">
+                        <select className={inputClass} value={chain} onChange={(event) => setChain(event.target.value)}>
+                          {PAYOUT_CHAINS.map((entry) => (
+                            <option key={entry.id} value={entry.id}>{entry.label}</option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="They receive">
+                        <select className={inputClass} value={destId} onChange={(event) => setDestId(event.target.value)}>
+                          <option value="">Choose</option>
+                          {destinations.map((token) => (
+                            <option key={token.assetId} value={token.assetId}>{token.symbol}</option>
+                          ))}
+                        </select>
+                      </Field>
+                      <div className="grid gap-1">
+                        <span className="text-xs text-secondary">Mode</span>
+                        <div className="flex gap-1 rounded-lg bg-[#1B1E23] p-1">
+                          <button type="button" className={`h-8 flex-1 rounded-lg text-xs ${!exact ? "border border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "text-secondary"}`} onClick={() => setExact(false)}>Spend this amount</button>
+                          <button type="button" className={`h-8 flex-1 rounded-lg text-xs ${exact ? "border border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "text-secondary"}`} onClick={() => setExact(true)}>Exact recipient amount</button>
+                        </div>
+                      </div>
+                      <div className="grid gap-1">
+                        <span className="text-xs text-secondary">Gas drop</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[0, 2, 3, 5].map((usd) => (
+                            <button key={usd} type="button" className={choice(gasUsd === usd)} onClick={() => setGasUsd(usd as 0 | 2 | 3 | 5)}>
+                              {usd === 0 ? "Off" : `$${usd} BNB`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm" onClick={fundFresh}>
+                        Fund fresh operating wallet
+                      </button>
+                      <div className="rounded-lg border border-white/10">
+                        <button type="button" className="flex h-10 w-full items-center justify-between px-3 text-sm" onClick={() => setSplitOn((value) => !value)} aria-expanded={splitOn}>
+                          <span>Privacy split (Split-entry)</span>
+                          <span className="text-secondary">{splitOn ? "On" : "Off"}</span>
+                        </button>
+                        {splitOn ? (
+                          <div className="grid gap-3 border-t border-white/10 p-3">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {[2, 3, 4, 5].map((count) => (
+                                <button key={count} type="button" className={choice(weights.length === count)} onClick={() => setWeights(defaultWeights(count))}>{count}</button>
+                              ))}
+                              <span className={`tag ${Math.abs(weightTotal - 100) <= 0.05 ? "text-ok" : "text-warn"}`}>{weightTotal}%</span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+                              {weights.map((weight, index) => {
+                                const decimals = exact ? dest?.decimals : from?.decimals;
+                                const preview = decimals !== undefined && rows[0]?.amount ? tranchePreviews(rows[0].amount, weights, decimals)[index] : "";
+                                return (
+                                  <label key={index} className="text-xs text-muted">
+                                    {index + 1}
+                                    <input className={`${inputClass} mt-1`} value={String(weight)} onChange={(event) => setWeights((current) => current.map((item, itemIndex) => (itemIndex === index ? Number(event.target.value) : item)))} />
+                                    <span className="mt-1 block discreet">{preview ? `≈ ${preview} ${exact ? dest?.symbol ?? "" : from?.symbol ?? ""}` : "—"}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm" onClick={() => {
+                              try {
+                                const decimals = exact ? dest?.decimals : from?.decimals;
+                                if (!from || decimals === undefined || !rows[0]?.amount || !rows[0]?.address) throw new Error("Enter one recipient and an amount first.");
+                                const parts = splitAmounts(rows[0].amount, weights, decimals);
+                                setRows(parts.map((part) => ({ address: rows[0].address, amount: part, memo: rows[0].memo, state: "" })));
+                              } catch (reason) {
+                                setError(messageFrom(reason));
+                              }
+                            }}>
+                              Apply split
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                      <Field label="Private memo">
+                        <input className={`${inputClass} discreet`} value={rows[0]?.memo ?? ""} onChange={(event) => update(0, { memo: event.target.value })} placeholder="Stored only on this device" />
+                      </Field>
+                    </div>
+                  ) : null}
+                </div>
+                {rows.length > 1 ? <p className="text-xs text-secondary">This review includes {rows.length} signatures.</p> : null}
+                {rows[0]?.state ? <Notice>{rows[0].state}</Notice> : null}
+                <Primary disabled={!address || busy} onClick={review}>Review payment</Primary>
               </div>
-            </Field>
-            <Field label="Memo, stored only on this device">
-              <input className={`${inputClass} discreet`} value={row.memo} onChange={(event) => update(index, { memo: event.target.value })} />
-            </Field>
-            {row.state ? <Notice>{row.state}</Notice> : null}
-          </div>
-        ))}
-        <button type="button" className={`min-h-11 rounded-full border px-3 text-sm ${splitOn ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setSplitOn((value) => !value)}>
-          Split-entry
-        </button>
-        {splitOn ? (
-          <div className="grid gap-3 rounded-xl border border-line p-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {[2, 3, 4, 5].map((count) => (
-                <button key={count} type="button" className={`min-h-11 rounded-full border px-3 text-sm ${weights.length === count ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setWeights(defaultWeights(count))}>{count}</button>
-              ))}
-              <span className={`rounded-full px-3 py-2 text-sm ${Math.abs(weights.reduce((sum, weight) => sum + weight, 0) - 100) <= 0.05 ? "border border-ok text-ok" : "bg-accent text-accent-ink"}`}>
-                Total: {weights.reduce((sum, weight) => sum + weight, 0)}%
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
-            {weights.map((weight, index) => {
-              const decimals = exact ? dest?.decimals : from?.decimals;
-              const preview = decimals !== undefined && rows[0]?.amount ? tranchePreviews(rows[0].amount, weights, decimals)[index] : "";
-              return (
-              <label key={index} className="text-xs text-muted">
-                {index + 1}
-                <input className={`${inputClass} mt-1`} value={String(weight)} onChange={(event) => setWeights((current) => current.map((item, itemIndex) => (itemIndex === index ? Number(event.target.value) : item)))} />
-                <span className="mt-1 block discreet">{preview ? `≈ ${preview} ${exact ? dest?.symbol ?? "" : from?.symbol ?? ""}` : "—"}</span>
-              </label>
-              );
-            })}
-            </div>
-            <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => {
-              try {
-                const decimals = exact ? dest?.decimals : from?.decimals;
-                if (!from || decimals === undefined || !rows[0]?.amount || !rows[0]?.address) throw new Error("Enter one recipient and an amount first.");
-                const parts = splitAmounts(rows[0].amount, weights, decimals);
-                setRows(parts.map((part) => ({ address: rows[0].address, amount: part, memo: rows[0].memo, state: "" })));
-              } catch (reason) {
-                setError(messageFrom(reason));
-              }
-            }}>
-              Apply split
-            </button>
-          </div>
-        ) : null}
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="min-h-11 rounded-full border border-line px-4" disabled={rows.length >= 10} onClick={() => setRows((current) => [...current, empty()])}>
-            Add recipient
-          </button>
-          <Primary disabled={!address || busy} onClick={review}>Review payouts</Primary>
+            ) : null}
+            {payTab === "batch" ? (
+              <div className="mt-5 grid gap-4">
+                <p className="text-sm text-secondary">Up to 10 recipients. Each one is a separate signature. Refunds stay in the pocket.</p>
+                <Field label="Pay from">
+                  <select className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
+                    <option value="">Choose</option>
+                    {balances.map((row) => (
+                      <option key={row.assetId} value={row.assetId}>
+                        {row.symbol} · {formatDisplay(row.raw, row.decimals)}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Recipient chain">
+                  <select className={inputClass} value={chain} onChange={(event) => setChain(event.target.value)}>
+                    {PAYOUT_CHAINS.map((entry) => (
+                      <option key={entry.id} value={entry.id}>{entry.label}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="They receive">
+                  <select className={inputClass} value={destId} onChange={(event) => setDestId(event.target.value)}>
+                    <option value="">Choose</option>
+                    {destinations.map((token) => (
+                      <option key={token.assetId} value={token.assetId}>{token.symbol}</option>
+                    ))}
+                  </select>
+                </Field>
+                {rows.map((row, index) => (
+                  <div key={index} className="grid gap-2 rounded-xl border border-white/10 bg-[#1B1E23] p-3">
+                    <Field label={`Recipient ${index + 1}`}>
+                      <div className="flex gap-2">
+                        <input className={inputClass} value={row.address} onChange={(event) => update(index, { address: event.target.value })} placeholder="0x…" />
+                        {index === 0 ? <ScanQrButton compact /> : null}
+                      </div>
+                    </Field>
+                    <Field label="Amount">
+                      <input className={`${inputClass} discreet`} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} placeholder="0.00" />
+                    </Field>
+                    <Field label="Memo">
+                      <input className={`${inputClass} discreet`} value={row.memo} onChange={(event) => update(index, { memo: event.target.value })} />
+                    </Field>
+                    {row.state ? <Notice>{row.state}</Notice> : null}
+                  </div>
+                ))}
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm disabled:opacity-50" disabled={rows.length >= 10} onClick={() => setRows((current) => [...current, empty()])}>
+                    Add recipient
+                  </button>
+                </div>
+                <Field label="Paste or upload CSV (max 10)">
+                  <textarea className="min-h-24 w-full rounded-lg border border-line bg-[#1B1E23] p-3 text-sm" placeholder="address,amount,memo" value={csv} onChange={(event) => setCsv(event.target.value)} />
+                </Field>
+                <div className="flex flex-wrap gap-2">
+                  <label className="inline-flex h-10 cursor-pointer items-center rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-sm hover:bg-[#22262C]">
+                    Upload CSV
+                    <input className="sr-only" type="file" accept=".csv,text/csv" onChange={(event) => event.target.files?.[0]?.text().then(setCsv)} />
+                  </label>
+                  <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm" onClick={() => {
+                    try { setRows(parseCsv(csv)); } catch (reason) { setError(messageFrom(reason)); }
+                  }}>
+                    Use CSV
+                  </button>
+                </div>
+                <Primary disabled={!address || busy} onClick={review}>Review batch payout</Primary>
+              </div>
+            ) : null}
+            {payTab === "cash" ? (
+              <div className="mt-5 grid gap-4">
+                <p className="text-sm text-secondary">Send BNB with a link. The key is only in the #fragment and in this browser.</p>
+                <Field label="Pay from">
+                  <select className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
+                    <option value="">Choose</option>
+                    {balances.map((row) => (
+                      <option key={row.assetId} value={row.assetId}>
+                        {row.symbol} · {formatDisplay(row.raw, row.decimals)}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="BNB they can claim">
+                  <input className={`${inputClass} discreet`} value={cashAmount} onChange={(event) => setCashAmount(event.target.value)} placeholder="0.00" />
+                </Field>
+                <Primary disabled={!address || busy} onClick={reviewCash}>Review cash link</Primary>
+                {claimUrl ? <MaskedLink url={claimUrl} /> : <p className="text-sm text-secondary">The claim link appears after the funding payout is submitted.</p>}
+              </div>
+            ) : null}
+            {error ? <div className="mt-4"><Notice tone="danger">{error}</Notice></div> : null}
+          </section>
         </div>
-        <Field label="Paste or upload CSV (max 10)">
-          <textarea className="min-h-24 w-full rounded-xl border border-line bg-bg p-3 text-sm" placeholder="address,amount,memo" value={csv} onChange={(event) => setCsv(event.target.value)} />
-        </Field>
-        <label className="inline-flex min-h-11 cursor-pointer items-center rounded-full border border-line bg-surface-2 px-4 text-sm">
-          Upload CSV
-          <input className="sr-only" type="file" accept=".csv,text/csv" onChange={(event) => event.target.files?.[0]?.text().then(setCsv)} />
-        </label>
-        <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => {
-          try { setRows(parseCsv(csv)); } catch (reason) { setError(messageFrom(reason)); }
-        }}>
-          Use CSV
-        </button>
-        <Card title="Private Cash Link">
-          <p className="text-sm text-muted">Send BNB with a link. The key is only in the #fragment and in this browser.</p>
-          <Field label="BNB they can claim">
-            <input className={`${inputClass} discreet`} value={cashAmount} onChange={(event) => setCashAmount(event.target.value)} />
-          </Field>
-          <Primary disabled={!address || busy} onClick={reviewCash}>Review cash link</Primary>
-          {claimUrl ? <MaskedLink url={claimUrl} /> : <Notice>The claim link appears after the funding payout is submitted.</Notice>}
-        </Card>
-        {error ? <Notice tone="danger">{error}</Notice> : null}
-      </Card>
+        <aside className="grid gap-4 lg:sticky lg:top-20 lg:col-span-5">
+          <PocketBalances />
+          <section className="rounded-xl border border-line bg-surface p-5">
+            <h2 className="text-base font-medium">Payout summary</h2>
+            <dl className="mt-4 grid gap-2 text-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-secondary">Asset</dt>
+                <dd className="font-mono tabular-nums">{from?.symbol ?? "—"}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-secondary">Mode</dt>
+                <dd>{modeName}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-secondary">Amount</dt>
+                <dd className="discreet font-mono tabular-nums">{summaryAmount || "—"}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-secondary">Recipient</dt>
+                <dd className="font-mono text-xs">{payTab === "cash" ? "Claim link" : shortPay(rows[0]?.address ?? "")}</dd>
+              </div>
+            </dl>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <span className="tag text-ok">0 BSC gas inside pocket</span>
+              <span className="tag">Refunds stay in pocket</span>
+            </div>
+            <p className={`mt-3 text-sm ${hygiene?.level === "warn" ? "text-warn" : "text-secondary"}`}>
+              {hygiene?.text ?? "Off-chain settlement. A public payout on BSC does not reveal the pocket balance."}
+            </p>
+          </section>
+        </aside>
+      </div>
       {jobs || sentPayment ? (
         <QuotePreview
           fromSymbol={jobs?.[0]?.fromSymbol ?? ""}

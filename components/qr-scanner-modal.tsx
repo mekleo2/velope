@@ -13,6 +13,17 @@ function stopStream(handle: IScannerHandle | null) {
   handle?.getStream()?.getTracks().forEach((track) => track.stop());
 }
 
+function BrassFinder() {
+  return (
+    <div className="pointer-events-none absolute inset-8" aria-hidden="true">
+      <span className="absolute left-0 top-0 h-7 w-7 border-l-2 border-t-2 border-[#D4AF6A]" />
+      <span className="absolute right-0 top-0 h-7 w-7 border-r-2 border-t-2 border-[#D4AF6A]" />
+      <span className="absolute bottom-0 left-0 h-7 w-7 border-b-2 border-l-2 border-[#D4AF6A]" />
+      <span className="absolute bottom-0 right-0 h-7 w-7 border-b-2 border-r-2 border-[#D4AF6A]" />
+    </div>
+  );
+}
+
 export function QrScannerModal({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const scanner = useRef<IScannerHandle>(null);
@@ -98,41 +109,44 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-label="Scan QR">
-      <div className="grid w-full max-w-md gap-3 rounded-card border border-line bg-surface p-4">
+      <div className="grid w-full max-w-md gap-3 rounded-xl border border-white/10 bg-[#141619] p-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-base font-medium">Scan QR</h2>
-          <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => { stopStream(scanner.current); onClose(); }}>
+          <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => { stopStream(scanner.current); onClose(); }}>
             Close
           </button>
         </div>
-        <div className="overflow-hidden rounded-2xl bg-black">
+        <div className="relative overflow-hidden rounded-xl border border-white/10 bg-black">
           {done || cameraError ? (
             <div className="flex min-h-56 items-center justify-center p-4 text-center text-sm text-muted">
               {cameraError || "Camera stopped."}
             </div>
           ) : (
-            <Scanner
-              ref={scanner}
-              formats={["qr_code"]}
-              constraints={{ facingMode: { ideal: "environment" } }}
-              components={{ finder: true }}
-              sound={false}
-              onScan={(codes) => {
-                const raw = codes[0]?.rawValue;
-                if (raw) finish(raw);
-              }}
-              onError={(scannerError) => {
-                const blocked = scannerError.kind === "permission-denied" || scannerError.kind === "no-camera" || scannerError.kind === "in-use" || scannerError.kind === "insecure-context" || scannerError.kind === "unsupported" || scannerError.kind === "security";
-                if (!blocked) return;
-                stopStream(scanner.current);
-                setCameraError(scannerError.kind === "in-use"
-                  ? "The camera is in use by another app. Upload a QR image instead."
-                  : "Camera permission was denied or no camera is available. Upload a QR image instead.");
-              }}
-            />
+            <>
+              <Scanner
+                ref={scanner}
+                formats={["qr_code"]}
+                constraints={{ facingMode: { ideal: "environment" } }}
+                components={{ finder: false }}
+                sound={false}
+                onScan={(codes) => {
+                  const raw = codes[0]?.rawValue;
+                  if (raw) finish(raw);
+                }}
+                onError={(scannerError) => {
+                  const blocked = scannerError.kind === "permission-denied" || scannerError.kind === "no-camera" || scannerError.kind === "in-use" || scannerError.kind === "insecure-context" || scannerError.kind === "unsupported" || scannerError.kind === "security";
+                  if (!blocked) return;
+                  stopStream(scanner.current);
+                  setCameraError(scannerError.kind === "in-use"
+                    ? "The camera is in use by another app. Upload a QR image instead."
+                    : "Camera permission was denied or no camera is available. Upload a QR image instead.");
+                }}
+              />
+              <BrassFinder />
+            </>
           )}
         </div>
-        <label className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full border border-line px-3 text-sm">
+        <label className="inline-flex h-11 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-sm hover:bg-[#22262C]">
           Upload QR image
           <input
             className="sr-only"

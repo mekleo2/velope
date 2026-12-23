@@ -112,10 +112,10 @@ export default function VerifyPage() {
               }}
             />
             {filename ? <p className="text-xs text-muted">Loaded: {filename}</p> : null}
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Primary onClick={() => check()}>Verify</Primary>
-              <label className="inline-flex h-10 cursor-pointer items-center rounded-lg border border-line px-3 text-sm">
-                Upload JSON
+              <label className="inline-flex h-11 cursor-pointer items-center rounded-lg border border-white/10 bg-[#1B1E23] px-4 text-sm hover:bg-[#22262C]">
+                Upload .JSON
                 <input
                   className="sr-only"
                   type="file"

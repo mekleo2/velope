@@ -31,6 +31,26 @@ const erc20Transfer = [
   },
 ] as const;
 
+function NetworkCopy({ blockchain, address, memo }: { blockchain: string; address: string; memo?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="w-full rounded-lg border border-white/10 bg-surface px-2 py-1.5 text-left"
+      onClick={() => {
+        void copyText(address).then(() => {
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1200);
+        });
+      }}
+    >
+      <span className="block text-[11px] uppercase tracking-wide text-muted">{blockchain}</span>
+      <span className="block truncate font-mono text-xs">{copied ? "Copied" : address}</span>
+      {memo ? <span className="block truncate text-[11px] text-muted">Memo {memo}</span> : null}
+    </button>
+  );
+}
+
 export default function ReceivePage() {
   const wallet = useAccount();
   const pocket = useActivePocket();
@@ -137,7 +157,7 @@ export default function ReceivePage() {
       setQuote(result.quote);
       setNote(
         bscListed || hasBscBadge(result.quote)
-          ? "This is one shared EVM address. BSC is included only because 1Click returned it."
+          ? ""
           : "No BSC badge was returned. Use a one-time self-shield below for BSC. Do not invent a BSC address.",
       );
     } catch (reason) {
@@ -298,12 +318,13 @@ export default function ReceivePage() {
             {tab === "topup" ? (
               <div className="mt-5 grid gap-4">
                 <Segmented
+                  nowrap
                   value={rail}
                   onChange={(id) => setRail(id as "private" | "bsc" | "shield")}
                   options={[
-                    { id: "private", label: "From private balance (0 gas)" },
-                    { id: "bsc", label: "From BSC wallet" },
-                    { id: "shield", label: "Self-shield address" },
+                    { id: "private", label: "Private balance (0 gas)" },
+                    { id: "bsc", label: "BSC wallet" },
+                    { id: "shield", label: "Self-shield" },
                   ]}
                 />
                 {rail === "shield" ? (
@@ -372,12 +393,10 @@ export default function ReceivePage() {
                   <details className="rounded-lg border border-line bg-surface-2 px-3 py-2">
                     <summary className="cursor-pointer text-sm">Supported networks ({badges.length})</summary>
                     <p className="mt-2 text-sm text-secondary">One shared EVM address. BSC is listed only when 1Click returns it.</p>
-                    <ul className="mt-3 grid gap-2">
+                    <ul className="mt-3 grid max-h-56 grid-cols-2 gap-2 overflow-y-auto">
                       {badges.map((badge) => (
-                        <li key={`${badge.blockchain}-${badge.address}`} className="text-sm">
-                          <span className="uppercase text-muted">{badge.blockchain}</span>
-                          <div className="break-all font-mono text-xs">{badge.address}</div>
-                          {badge.memo ? <div className="text-muted">Memo {badge.memo}</div> : null}
+                        <li key={`${badge.blockchain}-${badge.address}`}>
+                          <NetworkCopy blockchain={badge.blockchain} address={badge.address} memo={badge.memo} />
                         </li>
                       ))}
                     </ul>

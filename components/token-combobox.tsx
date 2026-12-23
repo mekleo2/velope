@@ -11,12 +11,14 @@ export function TokenCombobox({
   onChange,
   variant = "invoice",
   exclude = "",
+  showPills = true,
 }: {
   tokens: TokenInfo[];
   value: string;
   onChange: (assetId: string) => void;
   variant?: "invoice" | "destination";
   exclude?: string;
+  showPills?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -59,15 +61,15 @@ export function TokenCombobox({
 
   return (
     <div>
-      <div className="mb-2 flex flex-wrap gap-2">
+      <div className={showPills ? "mb-2 flex flex-wrap gap-1.5" : "hidden"}>
         {pills.map((pill) => (
           <button
             key={pill.label}
             type="button"
             disabled={pill.id === undefined || pill.id === exclude}
             onClick={() => pill.id !== undefined && choose(pill.id)}
-            className={`min-h-11 rounded-full border px-3 text-sm disabled:opacity-40 ${
-              pill.id !== undefined && value === pill.id ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface-2"
+            className={`h-8 rounded-lg border px-2.5 text-xs disabled:opacity-40 ${
+              pill.id !== undefined && value === pill.id ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"
             }`}
           >
             {pill.label}

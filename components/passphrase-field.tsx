@@ -15,9 +15,9 @@ export function PassphraseInput({
   onToggle: () => void;
 }) {
   return (
-    <div className="relative">
+    <div className="relative w-full">
       <input
-        className={`${inputClass} pr-24`}
+        className={`${inputClass} pr-16`}
         type={shown ? "text" : "password"}
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -28,7 +28,7 @@ export function PassphraseInput({
       />
       <button
         type="button"
-        className="absolute right-1 top-1/2 flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-lg border border-line bg-surface px-3 text-sm text-fg"
+        className="absolute inset-y-0 right-0 px-3 text-sm text-secondary hover:text-fg"
         aria-pressed={shown}
         onClick={onToggle}
       >

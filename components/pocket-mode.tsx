@@ -372,14 +372,24 @@ function UnlockFields({ onDone }: { onDone?: () => void }) {
   );
 }
 
-export function UnlockPocketCard() {
+export function UnlockPocketCard({
+  title = "Unlock private pocket",
+  detail,
+}: {
+  title?: string;
+  detail?: string;
+}) {
   const pocket = useActivePocket();
   const address = pocket.local.savedAddress;
   return (
-    <Card title="Unlock private pocket">
+    <Card title={title}>
       <p className="text-sm text-muted">
-        {address ? `Private pocket ${shortAddress(address)}. ` : "Private pocket saved on this device. "}
-        The key was cleared from memory on lock or reload.
+        {detail
+          ? detail
+          : address
+            ? `Private pocket ${shortAddress(address)}. `
+            : "Private pocket saved on this device. "}
+        {detail ? null : "The key was cleared from memory on lock or reload."}
       </p>
       <UnlockFields />
       <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
