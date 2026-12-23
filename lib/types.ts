@@ -32,7 +32,7 @@ export type QuoteEnvelope = {
   };
 };
 
-export type ActivityKind = "shield" | "swap" | "payout" | "receive" | "cash";
+export type ActivityKind = "shield" | "topup" | "swap" | "payout" | "receive" | "cash";
 
 export type ActivityRecord = {
   id: string;

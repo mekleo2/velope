@@ -7,6 +7,7 @@ import { CopyButton, RefreshButton } from "@/components/feedback";
 import { LocalBackupNote, useActivePocket } from "@/components/pocket-mode";
 import { QrFrame } from "@/components/qr-frame";
 import { TokenCombobox } from "@/components/token-combobox";
+import { TopUpCard } from "@/components/top-up";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { signAuthPayload } from "@/lib/client/erc191";
@@ -48,7 +49,7 @@ export default function ReceivePage() {
   const [assetId, setAssetId] = useState("");
   const [destId, setDestId] = useState("");
   const [amount, setAmount] = useState("");
-  const [tab, setTab] = useState<"receive" | "shield">("receive");
+  const [tab, setTab] = useState<"receive" | "shield" | "topup">("receive");
   const [qr, setQr] = useState("");
   const [invoiceToken, setInvoiceToken] = useState("");
   const [invoiceAmount, setInvoiceAmount] = useState("");
@@ -222,6 +223,15 @@ export default function ReceivePage() {
   }
 
   const badges = chainBadges(quote);
+  const bscReceive = badges.find((badge) => {
+    const name = badge.blockchain.toLowerCase();
+    return name === "bsc" || name === "bnb";
+  });
+  const canTopUp = pocket.mode === "local" && pocket.local.unlocked && Boolean(bscReceive?.address);
+
+  useEffect(() => {
+    if (tab === "topup" && !canTopUp) setTab("receive");
+  }, [tab, canTopUp]);
   const evmNames = new Set(["eth", "ethereum", "base", "arb", "arbitrum", "bsc", "op", "optimism", "polygon", "pol", "avax", "scroll", "linea"]);
   const evmBadges = badges.filter((badge) => evmNames.has(badge.blockchain.toLowerCase()));
   const shared = evmBadges[0] ?? badges[0];
@@ -311,15 +321,22 @@ export default function ReceivePage() {
           </Primary>
         </Card>
         )}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button type="button" className={`min-h-11 rounded-full px-4 text-sm ${tab === "receive" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setTab("receive")}>
             Receive from others
           </button>
           <button type="button" className={`min-h-11 rounded-full px-4 text-sm ${tab === "shield" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setTab("shield")}>
             Self-shield
           </button>
+          {canTopUp ? (
+            <button type="button" className={`min-h-11 rounded-full px-4 text-sm ${tab === "topup" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setTab("topup")}>
+              Top up from wallet
+            </button>
+          ) : null}
         </div>
-        {tab === "receive" ? (
+        {tab === "topup" && canTopUp && bscReceive ? (
+          <TopUpCard depositAddress={bscReceive.address as `0x${string}`} pocketAddress={address ?? pocket.local.address ?? ""} tokens={tokens} />
+        ) : tab === "receive" ? (
         <>
         <Card title="Shared EVM Receive Address">
           {pocket.mode === "local" && !pocket.local.backupConfirmed ? <LocalBackupNote /> : (

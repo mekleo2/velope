@@ -25,10 +25,10 @@ function apiKey() {
   return key;
 }
 
-export async function oneClick(
+export async function oneClickResult(
   path: string,
   init: RequestInit & { bearer?: string | null } = {},
-): Promise<unknown> {
+): Promise<{ status: number; body: unknown }> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
   if (init.body && !headers.has("Content-Type")) {
@@ -51,8 +51,18 @@ export async function oneClick(
       body = { message: text };
     }
   }
-  if (!response.ok) throw new OneClickError(response.status, body ?? { message: response.statusText });
-  return body;
+  return { status: response.status, body: body ?? { message: response.statusText } };
+}
+
+export async function oneClick(
+  path: string,
+  init: RequestInit & { bearer?: string | null } = {},
+): Promise<unknown> {
+  const result = await oneClickResult(path, init);
+  if (result.status < 200 || result.status >= 300) {
+    throw new OneClickError(result.status, result.body ?? { message: "1Click request failed" });
+  }
+  return result.body;
 }
 
 export function bearerFrom(request: Request) {

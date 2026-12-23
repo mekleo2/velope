@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useAccount } from "wagmi";
 import { Card, Notice, Primary, Shell } from "@/components/kit";
 import { useActivePocket } from "@/components/pocket-mode";
 import { apiGet, apiPost, ApiError, ensureSession, messageFrom } from "@/lib/client/api";
@@ -24,6 +25,7 @@ const enabled = process.env.NEXT_PUBLIC_ENABLE_DEBUG === "true";
 
 export default function DebugPage() {
   const pocket = useActivePocket();
+  const { address: wallet } = useAccount();
   const address = pocket.address;
   const [output, setOutput] = useState("Run a gate check.");
   const [error, setError] = useState("");
@@ -130,6 +132,23 @@ export default function DebugPage() {
             }
           >
             Receive addresses
+          </Primary>
+          <Primary
+            disabled={!address}
+            onClick={() =>
+              run("path-b", async () => {
+                const active = address!.toLowerCase();
+                const session = await ensureSession(active);
+                if (!session) throw new Error("Unlock first.");
+                const local = pocket.local.unlocked ? pocket.local.address?.toLowerCase() : undefined;
+                const connected = wallet?.toLowerCase();
+                const other =
+                  local && connected && local !== connected ? (active === local ? connected : local) : "0x2222222222222222222222222222222222222222";
+                return apiPost("/api/quote/probe", { refundTo: active, recipient: other }, session);
+              })
+            }
+          >
+            Path B internal probe
           </Primary>
         </div>
         {error ? <Notice tone="danger">{error}</Notice> : null}

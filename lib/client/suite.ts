@@ -53,7 +53,7 @@ export function hygieneCheck(rows: Array<{ kind: string; createdAt: string; amou
   const now = Date.now();
   const target = Number(amount);
   const hit = rows.find((row) => {
-    if (row.kind !== "shield") return false;
+    if (row.kind !== "shield" && row.kind !== "topup") return false;
     if (now - Date.parse(row.createdAt) > 2 * 60 * 60 * 1000) return false;
     if (row.symbol.toUpperCase() !== symbol.toUpperCase()) return false;
     const prior = Number(row.amount);
@@ -61,8 +61,14 @@ export function hygieneCheck(rows: Array<{ kind: string; createdAt: string; amou
     return Math.abs(prior - target) / target <= 0.15;
   });
   return hit
-    ? { level: "warn" as const, text: "This payout is close in time and amount to a recent self-shield. Waiting decouples the two on BSC." }
-    : { level: "ok" as const, text: "No recent self-shield matches this amount. Timing and size look decoupled." };
+    ? {
+        level: "warn" as const,
+        text:
+          hit.kind === "topup"
+            ? "This payout is close in time and amount to a recent wallet top-up. Waiting decouples the deposit and the payout on BSC."
+            : "This payout is close in time and amount to a recent self-shield. Waiting decouples the two on BSC.",
+      }
+    : { level: "ok" as const, text: "No recent self-shield or wallet top-up matches this amount. Timing and size look decoupled." };
 }
 
 const STABLES = new Set(["USDT", "USDC", "DAI", "BUSD", "FDUSD"]);
