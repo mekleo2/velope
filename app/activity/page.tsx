@@ -305,7 +305,18 @@ export default function ActivityPage() {
                             <button type="button" className={secondary} onClick={() => setProofHash(row.txHash ?? "")}>Proof card</button>
                           ) : null}
                           {row.kind === "payout" ? (
-                            <button type="button" className={secondary} onClick={() => exportReceipt(row)}>Receipt</button>
+                            row.signedQuote || row.statusPayload != null ? (
+                              <button type="button" className={secondary} onClick={() => exportReceipt(row)}>Receipt</button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled
+                                title="Full receipt stays on originating device or .vpvault"
+                                className="h-8 cursor-not-allowed rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-xs text-muted opacity-60"
+                              >
+                                Receipt
+                              </button>
+                            )
                           ) : null}
                         </div>
                       </li>

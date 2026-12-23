@@ -46,7 +46,7 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
             QR.toDataURL(value, {
               margin: 2,
               width: 360,
-              errorCorrectionLevel: "M",
+              errorCorrectionLevel: "L",
               color: { dark: "#14110B", light: "#FFFFFF" },
             }),
           ),
@@ -98,60 +98,55 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
             <p className="px-4 text-center text-sm text-[#3a3428]">{error ? "Could not build a sync code." : "Encrypting on this device…"}</p>
           )}
         </div>
-        {parts.length ? (
-          <div className="flex flex-wrap gap-2">
+        {parts.length === 1 ? (
+          <>
+            <p className="text-sm text-secondary">Scan this once from Activity → Vault & Backup → Scan sync QR on your other device.</p>
             <button
               type="button"
-              className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
+              className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
               onClick={() => {
-                const frame = parts[index] ?? parts[0];
-                void copyText(frame)
+                void copyText(parts[0])
                   .then(() => {
-                    setCopied(parts.length > 1 ? "Frame copied" : "Code copied");
+                    setCopied("Code copied");
                     window.setTimeout(() => setCopied(""), 1600);
                   })
                   .catch((reason) => setError(messageFrom(reason)));
               }}
             >
-              {copied || (parts.length > 1 ? "Copy this frame" : "Copy code")}
+              {copied || "Copy sync code"}
             </button>
-            {parts.length > 1 ? (
-              <button
-                type="button"
-                className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
-                onClick={() => {
-                  void copyText(parts.join("\n"))
-                    .then(() => {
-                      setCopied("All frames copied");
-                      window.setTimeout(() => setCopied(""), 1600);
-                    })
-                    .catch((reason) => setError(messageFrom(reason)));
-                }}
-              >
-                Copy all frames
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        {images.length > 1 ? (
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          </>
+        ) : parts.length > 1 ? (
+          <>
             <p className="text-sm text-secondary" aria-live="polite">
-              Part {index + 1} of {images.length}. Keep this screen open until the other camera has every part, then swap directions if both devices have new activity.
+              Hold camera steady — capturing automatically (Part {index + 1} of {parts.length})
             </p>
-            <div className="flex gap-2">
-              <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => setIndex((value) => (value - 1 + images.length) % images.length)}>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => setIndex((value) => (value - 1 + parts.length) % parts.length)}>
                 Previous
               </button>
               <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => setPlaying((value) => !value)}>
                 {playing ? "Pause" : "Play"}
               </button>
-              <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => setIndex((value) => (value + 1) % images.length)}>
+              <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => setIndex((value) => (value + 1) % parts.length)}>
                 Next
               </button>
+              <button
+                type="button"
+                className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
+                onClick={() => {
+                  void copyText(parts[index] ?? parts[0])
+                    .then(() => {
+                      setCopied("Frame copied");
+                      window.setTimeout(() => setCopied(""), 1600);
+                    })
+                    .catch((reason) => setError(messageFrom(reason)));
+                }}
+              >
+                {copied || "Copy this frame"}
+              </button>
             </div>
-          </div>
-        ) : images.length === 1 ? (
-          <p className="text-sm text-secondary">One code. Scan it from the other device, then swap directions if that device also has new activity.</p>
+          </>
         ) : null}
         {error ? <p className="text-sm text-danger">{error}</p> : null}
       </div>

@@ -1,5 +1,7 @@
 import type { ActivityRecord, ContactRecord } from "../lib/types";
+import { mergeActivity } from "../lib/client/pocketSync";
 import {
+  SYNC_FRAME_LIMIT,
   SyncInbox,
   SyncQrError,
   deriveSyncKey,
@@ -115,6 +117,38 @@ async function main() {
     assert(step.packed, "tampered single frame should still assemble");
     await rejects(() => openSyncPackage(step.packed as Uint8Array, privateKey, pocket), "same unlocked pocket");
   }
+
+  const quoteNoise = "Q".repeat(8000);
+  const receiptNoise = "S".repeat(4000);
+  const realistic: ActivityRecord[] = [];
+  for (let index = 0; index < 10; index += 1) {
+    realistic.push(tx(`real-${index}`, `coffee ${index}`, {
+      amount: "12.50",
+      symbol: "USDT",
+      assetId: "nep141:usdt.tether-token.near",
+      counterparty: address(),
+      ...(index < 2 ? { depositAddress: address() } : {}),
+      txHash: `0x${index.toString(16).padStart(64, "0")}`,
+      status: "SUCCESS",
+      signedQuote: { signature: receiptNoise, quoteRequest: { raw: quoteNoise }, quote: { amountIn: "12.50" } },
+      statusPayload: { blob: "Z".repeat(3000) },
+    }));
+  }
+  const one = await encodeSyncQr(payload(pocket, realistic, [{ id: "c2", label: "Bea", address: address(), chain: "bsc", note: "desk" }]), privateKey);
+  assert(one.length === 1, `10 transactions should be one static frame, got ${one.length} (${one.map((part) => part.length).join("+")} chars)`);
+  assert(one[0].length <= SYNC_FRAME_LIMIT, `frame is ${one[0].length} chars, over ${SYNC_FRAME_LIMIT}`);
+  assert(!one[0].includes(quoteNoise.slice(0, 40)) && !one[0].includes(receiptNoise.slice(0, 40)), "raw receipt leaked into the QR");
+  const compact = await roundtrip(one, privateKey, pocket);
+  assert(compact.transactions.length === 10, "compact transactions dropped");
+  assert(!compact.transactions.some((item) => item.signedQuote || item.statusPayload), "compact sync must not carry raw receipts");
+  const mergedHistory = mergeActivity(realistic, compact.transactions);
+  assert(mergedHistory.localOnly === false, "receipt-only difference should not look like new local activity");
+  const kept = mergedHistory.merged.find((item) => item.id === "real-0");
+  assert(kept?.signedQuote?.signature === receiptNoise, "local full receipt was overwritten by the compact sync");
+  assert(JSON.stringify(kept?.statusPayload) === JSON.stringify(realistic[0].statusPayload), "local status payload was dropped");
+  const proof = await encodeSyncQr(payload(pocket, [tx("proof", `/verify?quote=${"R".repeat(900)}&hash=${"ab".repeat(32)}`)]), privateKey);
+  const proofOpened = await roundtrip(proof, privateKey, pocket);
+  assert(proofOpened.transactions[0]?.memo === `/verify?h=${"ab".repeat(32)}`, "huge verify URL was not shortened");
 
   const bulky: ActivityRecord[] = [];
   for (let index = 0; index < 40; index += 1) {

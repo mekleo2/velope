@@ -41,8 +41,19 @@ function remember(map: Map<string, ActivityRecord>, record: ActivityRecord) {
 }
 
 function comparable(record: ActivityRecord) {
-  const { id: _id, ...rest } = record;
+  const { id: _id, signedQuote: _quote, statusPayload: _status, ...rest } = record;
   return stable(rest);
+}
+
+function keepReceipt(primary: ActivityRecord, secondary: ActivityRecord) {
+  const signedQuote = primary.signedQuote ?? secondary.signedQuote;
+  const statusPayload = primary.statusPayload !== undefined ? primary.statusPayload : secondary.statusPayload;
+  if (signedQuote === primary.signedQuote && statusPayload === primary.statusPayload) return primary;
+  return {
+    ...primary,
+    ...(signedQuote ? { signedQuote } : {}),
+    ...(statusPayload !== undefined ? { statusPayload } : {}),
+  };
 }
 
 function forget(map: Map<string, ActivityRecord>, record: ActivityRecord) {
@@ -70,11 +81,17 @@ export function mergeActivity(local: ActivityRecord[], incoming: ActivityRecord[
       localOnly = true;
       continue;
     }
-    if (stable(existing) === stable(item)) continue;
-    if (existing.txHash && item.txHash && existing.txHash.toLowerCase() === item.txHash.toLowerCase() && comparable(existing) === comparable(item)) continue;
+    if (comparable(existing) === comparable(item)) {
+      const kept = keepReceipt(item, existing);
+      if (kept !== existing) {
+        forget(map, existing);
+        remember(map, kept);
+      }
+      continue;
+    }
     localOnly = true;
     forget(map, existing);
-    remember(map, item);
+    remember(map, keepReceipt(item, existing));
   }
   const merged = [...new Map([...map.values()].map((item) => [item.id, item])).values()].sort((left, right) => {
     const delta = Date.parse(right.createdAt) - Date.parse(left.createdAt);

@@ -3,7 +3,8 @@ import type { ActivityKind, ActivityRecord, ContactRecord } from "@/lib/types";
 /** Optical sync between two unlocked copies of the same pocket. The pocket key never enters the payload. */
 export const SYNC_QR_PREFIX = "vpsync1";
 const SYNC_SALT = "velope:sync-qr:v1";
-const CHUNK_BYTES = 320;
+const CHUNK_BYTES = 773;
+const FRAME_LIMIT = 1050;
 const MAX_CHUNKS = 64;
 const MAX_JSON = 256 * 1024;
 const MAX_RECORDS = 400;
@@ -296,11 +297,155 @@ export function isSyncQrText(value: string) {
   return value.trim().startsWith(`${SYNC_QR_PREFIX}:`);
 }
 
+function compactMemo(memo: string) {
+  const text = memo.trim();
+  if (!text) return "";
+  if (text.startsWith("/verify") || text.startsWith("/pay?") || text.includes("/verify?")) {
+    if (text.length <= 160) return text;
+    const hash = text.match(/[0-9a-fA-F]{64}/)?.[0];
+    return hash ? `/verify?h=${hash.toLowerCase()}` : "";
+  }
+  return text.length > 280 ? text.slice(0, 280) : text;
+}
+
+function packId(value: string) {
+  const body = value.startsWith("0x") || value.startsWith("0X") ? value.slice(2) : "";
+  if (!body || body.length < 32 || body.length % 2 !== 0 || body.length > 64 || !/^[0-9a-fA-F]+$/.test(body)) return value;
+  const bytes = new Uint8Array(body.length / 2);
+  for (let index = 0; index < bytes.length; index += 1) bytes[index] = Number.parseInt(body.slice(index * 2, index * 2 + 2), 16);
+  return `~${bytesToB64Url(bytes)}`;
+}
+
+function unpackId(value: unknown) {
+  if (typeof value !== "string" || !value.startsWith("~")) return value;
+  const bytes = b64UrlToBytes(value.slice(1));
+  return `0x${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function compactActivity(record: ActivityRecord) {
+  const memo = compactMemo(record.memo);
+  const fields = [
+    record.id,
+    record.kind,
+    record.createdAt,
+    record.amount,
+    record.symbol,
+    record.assetId,
+    memo,
+    record.counterparty ? packId(record.counterparty) : "",
+    record.depositAddress ? packId(record.depositAddress) : "",
+    record.txHash ? packId(record.txHash) : "",
+    record.status ?? "",
+  ];
+  while (fields.length > 6 && fields[fields.length - 1] === "") fields.pop();
+  return fields;
+}
+
+function compactContact(contact: ContactRecord) {
+  const fields = [contact.id, contact.label, contact.address, contact.chain, contact.note];
+  while (fields.length > 4 && fields[fields.length - 1] === "") fields.pop();
+  return fields;
+}
+
+function compactSyncPayload(payload: SyncPayloadV1) {
+  return {
+    v: 1 as const,
+    a: payload.address,
+    t: payload.exportedAt,
+    x: payload.transactions.map(compactActivity),
+    c: payload.contacts.map(compactContact),
+    ...(payload.links?.length ? { l: payload.links.map(compactActivity) } : {}),
+    ...(payload.lastBackedUpHash ? { h: payload.lastBackedUpHash } : {}),
+    ...(payload.lastBackedUpVersion === 3 ? { n: 3 as const } : {}),
+    ...(payload.backupConfirmed ? { b: true as const } : {}),
+  };
+}
+
+function expandActivity(value: unknown) {
+  if (Array.isArray(value)) {
+    const raw = value as unknown[];
+    const counterparty = unpackId(raw[7]);
+    const depositAddress = unpackId(raw[8]);
+    const txHash = unpackId(raw[9]);
+    return {
+      id: raw[0],
+      kind: raw[1],
+      createdAt: raw[2],
+      amount: raw[3],
+      symbol: raw[4],
+      assetId: raw[5],
+      memo: typeof raw[6] === "string" ? raw[6] : "",
+      ...(typeof counterparty === "string" && counterparty ? { counterparty } : {}),
+      ...(typeof depositAddress === "string" && depositAddress ? { depositAddress } : {}),
+      ...(typeof txHash === "string" && txHash ? { txHash } : {}),
+      ...(typeof raw[10] === "string" && raw[10] ? { status: raw[10] } : {}),
+    };
+  }
+  if (!value || typeof value !== "object") return value;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id === "string" || typeof raw.kind === "string") return value;
+  return {
+    id: raw.i,
+    kind: raw.k,
+    createdAt: raw.c,
+    memo: typeof raw.m === "string" ? raw.m : "",
+    amount: raw.n,
+    symbol: raw.s,
+    assetId: raw.g,
+    ...(typeof raw.p === "string" ? { counterparty: unpackId(raw.p) } : {}),
+    ...(typeof raw.e === "string" ? { depositAddress: unpackId(raw.e) } : {}),
+    ...(typeof raw.x === "string" ? { txHash: unpackId(raw.x) } : {}),
+    ...(typeof raw.u === "string" ? { status: raw.u } : {}),
+  };
+}
+
+function expandContact(value: unknown) {
+  if (Array.isArray(value)) {
+    return {
+      id: value[0],
+      label: value[1],
+      address: value[2],
+      chain: value[3],
+      note: typeof value[4] === "string" ? value[4] : "",
+    };
+  }
+  if (!value || typeof value !== "object") return value;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id === "string" || typeof raw.label === "string") return value;
+  return {
+    id: raw.i,
+    label: raw.l,
+    address: raw.a,
+    chain: raw.c,
+    note: typeof raw.n === "string" ? raw.n : "",
+  };
+}
+
+export function expandSyncPayload(input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  const raw = input as Record<string, unknown>;
+  if (raw.v !== 1 || Array.isArray(raw.transactions) || typeof raw.address === "string") return input;
+  if (!Array.isArray(raw.x) && typeof raw.a !== "string") return input;
+  return {
+    v: 1,
+    address: raw.a,
+    exportedAt: raw.t,
+    transactions: Array.isArray(raw.x) ? raw.x.map(expandActivity) : [],
+    contacts: Array.isArray(raw.c) ? raw.c.map(expandContact) : [],
+    ...(Array.isArray(raw.l) ? { links: raw.l.map(expandActivity) } : {}),
+    lastBackedUpHash: typeof raw.h === "string" ? raw.h : null,
+    lastBackedUpVersion: raw.n ?? null,
+    ...(raw.b === true ? { backupConfirmed: true } : {}),
+  };
+}
+
+export const SYNC_FRAME_LIMIT = FRAME_LIMIT;
+
 export async function encodeSyncQr(payload: SyncPayloadV1, privateKeyHex: string) {
   const clean = sanitizeSyncPayload(payload);
   const secretHex = (privateKeyHex.startsWith("0x") || privateKeyHex.startsWith("0X") ? privateKeyHex.slice(2) : privateKeyHex).toLowerCase();
   if (containsKeyMaterial(clean, secretHex)) fail("Sync code refused to include key material.");
-  const json = JSON.stringify(clean);
+  const json = JSON.stringify(compactSyncPayload(clean));
   if (json.length > MAX_JSON) fail("This pocket has too much history for a sync code. Export a .vpvault file instead.");
   const plain = exactBytes(textEncoder.encode(json));
   let body = plain;
@@ -362,7 +507,7 @@ export async function openSyncPackage(packed: Uint8Array, privateKeyHex: string,
   } catch {
     fail("That sync code could not be opened. Both devices need the same unlocked pocket.");
   }
-  const payload = sanitizeSyncPayload(parsed);
+  const payload = sanitizeSyncPayload(expandSyncPayload(parsed));
   if (payload.address !== normalized) fail("This sync code is for a different pocket.");
   return payload;
 }
