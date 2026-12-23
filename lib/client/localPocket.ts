@@ -230,6 +230,8 @@ function adopt(plain: Plain, key: CryptoKey, salt: Uint8Array) {
     contacts: plain.contacts ?? [],
     activity: plain.activity ?? [],
     links: plain.links ?? [],
+    backupConfirmed: plain.backupConfirmed === true,
+    backupDirty: plain.backupDirty === true,
   };
   saved = true;
   savedAddress = address;
@@ -282,7 +284,15 @@ async function persistPublicAddress(address: `0x${string}`) {
   savedAddress = address;
   const row = await readRow();
   if (!row || row.address === address) return;
-  await writeRow({ ...row, address });
+  await writeRow({
+    v: row.v,
+    kdf: row.kdf,
+    iterations: row.iterations,
+    salt: row.salt,
+    iv: row.iv,
+    cipher: row.cipher,
+    address,
+  });
 }
 
 export async function hydrateLocalMeta() {
@@ -380,6 +390,7 @@ export async function exportLocalVault() {
   if (!secret) throw new Error("Unlock the private pocket first.");
   secret.backupDirty = false;
   await writeSecret();
+  publish();
   const row = await readRow();
   if (!row) throw new Error("The private pocket backup could not be read.");
   return {

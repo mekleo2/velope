@@ -1,14 +1,28 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useAccount, useDisconnect, useSendTransaction, useSwitchChain, useWriteContract } from "wagmi";
+import { useAccount, useDisconnect, useSendTransaction, useSignMessage, useSwitchChain, useWriteContract } from "wagmi";
 import { bsc } from "wagmi/chains";
 import { Card, Field, Notice, Primary, inputClass } from "@/components/kit";
-import { apiPost } from "@/lib/client/api";
+import { apiGet, apiPost, messageFrom } from "@/lib/client/api";
+import { signAuthPayload } from "@/lib/client/erc191";
 import { formatWalletError } from "@/lib/client/wallet-error";
-import { formatUnits, parseUnits, requestBalanceRefresh, ACTIVITY_REFRESH, isNativeToken } from "@/lib/client/pocket";
+import {
+  formatDisplay,
+  formatUnits,
+  parseBalances,
+  parseUnits,
+  quoteOf,
+  requestBalanceRefresh,
+  signIntent,
+  spendableBalances,
+  ACTIVITY_REFRESH,
+  isNativeToken,
+  type PocketBalance,
+} from "@/lib/client/pocket";
 import { saveActiveRecord } from "@/lib/client/localPocket";
 import { bscPublicClient, maxBnbValue, readWalletHoldings, type TopUpAsset, type WalletHolding } from "@/lib/client/topup";
+import { ensureWalletSession, readWalletSession, retainWalletSession, writeWalletSession } from "@/lib/client/walletSession";
 import type { TokenInfo } from "@/lib/types";
 
 const erc20Transfer = [
@@ -42,12 +56,18 @@ export function TopUpCard({
   const { switchChainAsync } = useSwitchChain();
   const { sendTransactionAsync } = useSendTransaction();
   const { writeContractAsync } = useWriteContract();
+  const { signMessageAsync } = useSignMessage();
+  const [source, setSource] = useState<"bsc" | "private">("bsc");
   const [symbol, setSymbol] = useState<TopUpAsset>("USDC");
   const [amount, setAmount] = useState("");
   const [holdings, setHoldings] = useState<WalletHolding[]>([]);
+  const [privateBalances, setPrivateBalances] = useState<PocketBalance[]>([]);
+  const [privateAsset, setPrivateAsset] = useState("");
+  const [signedIn, setSignedIn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [txHash, setTxHash] = useState("");
+  const [privateDone, setPrivateDone] = useState(false);
 
   useEffect(() => {
     if (!wallet) {
@@ -67,8 +87,121 @@ export function TopUpCard({
     };
   }, [wallet, tokens]);
 
+  useEffect(() => {
+    retainWalletSession(wallet ?? null);
+    setSignedIn(Boolean(wallet && readWalletSession(wallet)));
+    setPrivateDone(false);
+    if (!wallet) setPrivateBalances([]);
+  }, [wallet]);
+
   const holding = holdings.find((row) => row.symbol === symbol);
   const token = holding?.token;
+  const privateRow = privateBalances.find((row) => row.assetId === privateAsset) ?? privateBalances[0];
+  const sameAccount = Boolean(wallet && pocketAddress && wallet.toLowerCase() === pocketAddress.toLowerCase());
+
+  async function loadPrivateBalances() {
+    if (!wallet) return;
+    const session = await ensureWalletSession(wallet);
+    if (!session) {
+      setSignedIn(false);
+      setPrivateBalances([]);
+      return;
+    }
+    setSignedIn(true);
+    const payload = await apiGet("/api/balances", session);
+    const rows = spendableBalances(parseBalances(payload, tokens)).filter(
+      (row) => row.blockchain.toLowerCase() === "bsc" || row.assetId.includes(":bnb-"),
+    );
+    setPrivateBalances(rows);
+    setPrivateAsset((current) => (rows.some((row) => row.assetId === current) ? current : rows[0]?.assetId ?? ""));
+  }
+
+  useEffect(() => {
+    if (source !== "private" || !wallet || !readWalletSession(wallet)) return;
+    void loadPrivateBalances().catch((reason) => setError(messageFrom(reason)));
+    // Reload this wallet's private balances without touching the local pocket session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, wallet, tokens]);
+
+  async function signInWallet() {
+    if (!wallet) return;
+    setBusy(true);
+    setError("");
+    try {
+      const signed = await signAuthPayload(wallet, (message) => signMessageAsync({ message }));
+      const auth = (await apiPost("/api/auth/authenticate", { signedData: signed.signedData })) as {
+        accessToken: string;
+        refreshToken: string;
+        expiresIn: number;
+        refreshExpiresIn: number;
+      };
+      writeWalletSession({
+        accessToken: auth.accessToken,
+        refreshToken: auth.refreshToken,
+        accessExpiresAt: Date.now() + auth.expiresIn * 1000,
+        refreshExpiresAt: Date.now() + auth.refreshExpiresIn * 1000,
+        address: wallet.toLowerCase(),
+      });
+      await loadPrivateBalances();
+    } catch (reason) {
+      setError(formatWalletError(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function transferPrivate() {
+    if (!wallet || !privateRow) return;
+    if (sameAccount) {
+      setError("The connected wallet and the private pocket are the same address.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setPrivateDone(false);
+    try {
+      const session = await ensureWalletSession(wallet);
+      if (!session) throw new Error("Sign in with the main wallet again.");
+      const quoted = await apiPost(
+        "/api/quote",
+        {
+          kind: "internal",
+          refundTo: wallet.toLowerCase(),
+          recipient: pocketAddress.toLowerCase(),
+          originAsset: privateRow.assetId,
+          destinationAsset: privateRow.assetId,
+          amount: parseUnits(amount, privateRow.decimals),
+          swapType: "EXACT_INPUT",
+        },
+        session,
+      );
+      const envelope = quoteOf(quoted);
+      const intentDeposit = envelope?.quote?.depositAddress;
+      if (!intentDeposit) throw new Error("1Click did not return a deposit address for this private transfer.");
+      await signIntent({
+        depositAddress: intentDeposit,
+        signer: wallet,
+        signMessageAsync,
+        session,
+      });
+      const memo = envelope?.quote?.depositMemo;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const query = new URLSearchParams({ depositAddress: intentDeposit });
+        if (memo) query.set("depositMemo", memo);
+        const status = (await apiGet(`/api/status?${query.toString()}`)) as { status?: string; statusPayload?: { status?: string } };
+        const name = status.statusPayload?.status || status.status || "";
+        if (["SUCCESS", "FAILED", "REFUNDED"].includes(name)) break;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+      await loadPrivateBalances();
+      requestBalanceRefresh();
+      setPrivateDone(true);
+    } catch (reason) {
+      setError(formatWalletError(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function fillMax() {
     if (!holding) return;
@@ -140,6 +273,81 @@ export function TopUpCard({
 
   return (
     <Card title="Top up from wallet">
+      {isConnected && wallet ? (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={`min-h-11 rounded-full px-3 text-sm ${source === "bsc" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setSource("bsc")}>
+            From BSC wallet
+          </button>
+          <button type="button" className={`min-h-11 rounded-full px-3 text-sm ${source === "private" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setSource("private")}>
+            From private balance (0 gas)
+          </button>
+        </div>
+      ) : null}
+      {source === "private" && isConnected && wallet ? (
+        <div className="grid gap-3">
+          {sameAccount ? <Notice tone="danger">The connected wallet and the private pocket are the same address.</Notice> : null}
+          {!signedIn ? (
+            <>
+              <p className="text-sm text-muted">One off-chain signature from the connected wallet loads its confidential balance. No BSC gas.</p>
+              <Primary type="button" disabled={busy || sameAccount} onClick={() => void signInWallet()}>
+                {busy ? "Signing…" : "Sign in with main wallet to load private balance"}
+              </Primary>
+            </>
+          ) : (
+            <>
+              <p className="text-sm">
+                <span className="text-muted">From </span>
+                Connected wallet private balance <span className="font-mono">{short(wallet)}</span>
+              </p>
+              <p className="text-sm">
+                <span className="text-muted">To </span>
+                Local pocket private balance <span className="font-mono">{short(pocketAddress)}</span>
+              </p>
+              <p className="text-sm">Token and amount stay the same asset, 1:1.</p>
+              <p className="text-sm">Gas: 0 BSC gas</p>
+              <p className="text-sm">Visibility: Off-chain — no BscScan transaction</p>
+              {privateBalances.length ? (
+                <div className="flex flex-wrap gap-2">
+                  {privateBalances.map((row) => (
+                    <button
+                      key={row.assetId}
+                      type="button"
+                      className={`min-h-11 rounded-full px-3 text-sm ${privateRow?.assetId === row.assetId ? "bg-accent text-accent-ink" : "border border-line"}`}
+                      onClick={() => setPrivateAsset(row.assetId)}
+                    >
+                      {row.symbol} · {formatDisplay(row.raw, row.decimals)}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted">No confidential BSC balance on this wallet yet.</p>
+              )}
+              <Field label="Amount">
+                <div className="flex gap-2">
+                  <input className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+                  <button
+                    type="button"
+                    className="min-h-11 rounded-full border border-line px-3 text-sm"
+                    onClick={() => {
+                      if (privateRow) setAmount(formatUnits(privateRow.raw, privateRow.decimals));
+                    }}
+                  >
+                    Max
+                  </button>
+                </div>
+              </Field>
+              <Primary type="button" disabled={busy || sameAccount || !privateRow || !amount.trim()} onClick={() => void transferPrivate()}>
+                {busy ? "Transferring…" : "Transfer privately"}
+              </Primary>
+              {privateDone ? <p className="text-sm text-ok">Transferred privately (0 BSC gas)</p> : null}
+              <button type="button" className="min-h-11 rounded-full bg-accent px-4 text-sm font-semibold text-accent-ink" onClick={() => disconnect()}>
+                Disconnect main wallet
+              </button>
+            </>
+          )}
+        </div>
+      ) : (
+        <>
       <Notice>
         This top-up is a public BSC transfer from your main wallet to your pocket's deposit address. Fund a larger buffer and pay out staggered amounts so deposits and payouts are not linked by timing or size.
       </Notice>
@@ -204,6 +412,8 @@ export function TopUpCard({
             </button>
           )}
         </div>
+      )}
+        </>
       )}
       {error ? <Notice tone="danger">{error}</Notice> : null}
     </Card>

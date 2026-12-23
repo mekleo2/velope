@@ -1,5 +1,6 @@
 import { apiGet, apiPost } from "@/lib/client/api";
 import { normalizeErc191Signature } from "@/lib/client/erc191";
+import type { PocketSession } from "@/lib/client/session";
 import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
 
 export function parseTokens(payload: unknown): TokenInfo[] {
@@ -131,20 +132,29 @@ export async function signIntent(args: {
   depositAddress: string;
   signer: `0x${string}`;
   signMessageAsync: (args: { message: string }) => Promise<`0x${string}`>;
+  session?: PocketSession | null;
 }) {
-  const generated = (await apiPost("/api/intent/generate", {
-    signerId: args.signer,
-    depositAddress: args.depositAddress,
-  })) as { intent?: { standard?: string; payload?: unknown } };
+  const generated = (await apiPost(
+    "/api/intent/generate",
+    {
+      signerId: args.signer,
+      depositAddress: args.depositAddress,
+    },
+    args.session,
+  )) as { intent?: { standard?: string; payload?: unknown } };
   if (generated.intent?.standard !== "erc191" || typeof generated.intent.payload !== "string") {
     throw new Error("1Click did not return an erc191 string payload. Nothing was rewritten.");
   }
   const payload = generated.intent.payload;
   const signatureHex = await args.signMessageAsync({ message: payload });
   const normalized = normalizeErc191Signature(signatureHex);
-  const submitted = await apiPost("/api/intent/submit", {
-    signedData: { standard: "erc191", payload, signature: normalized.signature },
-  });
+  const submitted = await apiPost(
+    "/api/intent/submit",
+    {
+      signedData: { standard: "erc191", payload, signature: normalized.signature },
+    },
+    args.session,
+  );
   return { submitted, normalized, payload };
 }
 

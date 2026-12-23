@@ -1,8 +1,8 @@
 import { quoteDeadline, requireAccount, requireAmount, requireAssetId, requirePayoutRecipient } from "@/lib/server/addresses";
-import { jsonError, oneClick, OneClickError } from "@/lib/server/oneclick";
+import { bearerFrom, jsonError, oneClick, OneClickError } from "@/lib/server/oneclick";
 import { stripDepositSecrets, verifyQuoteSignature } from "@/lib/server/verify-quote";
 
-type Kind = "shield" | "swap" | "payout";
+type Kind = "shield" | "swap" | "payout" | "internal";
 
 export async function POST(request: Request) {
   try {
@@ -14,22 +14,35 @@ export async function POST(request: Request) {
       amount?: string;
       slippageTolerance?: number;
       payoutTo?: string;
+      refundTo?: string;
+      recipient?: string;
       swapType?: string;
       chain?: string;
     };
     const kind = body.kind;
-    if (kind !== "shield" && kind !== "swap" && kind !== "payout") {
-      return Response.json({ message: "kind must be shield, swap, or payout." }, { status: 400 });
+    if (kind !== "shield" && kind !== "swap" && kind !== "payout" && kind !== "internal") {
+      return Response.json({ message: "kind must be shield, swap, payout, or internal." }, { status: 400 });
     }
     if (body.swapType && body.swapType !== "EXACT_INPUT" && body.swapType !== "EXACT_OUTPUT") {
       return Response.json({ message: "swapType must be EXACT_INPUT or EXACT_OUTPUT." }, { status: 400 });
     }
-    const account = requireAccount(body.account);
+    const account = kind === "internal" ? requireAccount(body.refundTo, "refundTo") : requireAccount(body.account);
     const originAsset = requireAssetId(body.originAsset, "originAsset");
     const destinationAsset = requireAssetId(body.destinationAsset, "destinationAsset");
     const amount = requireAmount(body.amount);
-    const slippage = Number.isFinite(body.slippageTolerance) ? Number(body.slippageTolerance) : 100;
-    const swapType = body.swapType === "EXACT_OUTPUT" ? "EXACT_OUTPUT" : "EXACT_INPUT";
+    const slippage = kind === "internal" ? 100 : Number.isFinite(body.slippageTolerance) ? Number(body.slippageTolerance) : 100;
+    const swapType = kind === "internal" ? "EXACT_INPUT" : body.swapType === "EXACT_OUTPUT" ? "EXACT_OUTPUT" : "EXACT_INPUT";
+    if (kind === "internal" && originAsset !== destinationAsset) {
+      return Response.json({ message: "A private top-up must use the same asset on both sides." }, { status: 400 });
+    }
+    const recipient = kind === "internal" ? requireAccount(body.recipient, "recipient") : "";
+    if (kind === "internal" && recipient === account) {
+      return Response.json({ message: "The connected wallet and the private pocket are the same address." }, { status: 400 });
+    }
+    const bearer = kind === "internal" ? bearerFrom(request) : null;
+    if (kind === "internal" && !bearer) {
+      return Response.json({ message: "Sign in with the main wallet before a private top-up." }, { status: 401 });
+    }
 
     const shared = {
       dry: false,
@@ -61,6 +74,16 @@ export async function POST(request: Request) {
               refundTo: account,
               refundType: "CONFIDENTIAL_INTENTS",
             }
+          : kind === "internal"
+            ? {
+                ...shared,
+                depositType: "CONFIDENTIAL_INTENTS",
+                recipientType: "CONFIDENTIAL_INTENTS",
+                refundType: "CONFIDENTIAL_INTENTS",
+                refundTo: account,
+                recipient,
+                confidentiality: "basic",
+              }
           : {
               ...shared,
               depositType: "CONFIDENTIAL_INTENTS",
@@ -73,6 +96,7 @@ export async function POST(request: Request) {
     const created = await oneClick("/v0/quote", {
       method: "POST",
       body: JSON.stringify(payload),
+      bearer,
     });
     const record = created && typeof created === "object" ? (created as Record<string, unknown>) : null;
     if (!record || !verifyQuoteSignature(record)) {

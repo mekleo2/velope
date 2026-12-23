@@ -1,5 +1,5 @@
 import { requireAccount } from "@/lib/server/addresses";
-import { jsonError, oneClick } from "@/lib/server/oneclick";
+import { bearerFrom, jsonError, oneClick } from "@/lib/server/oneclick";
 
 export async function POST(request: Request) {
   try {
@@ -16,6 +16,7 @@ export async function POST(request: Request) {
         signerId,
         depositAddress: body.depositAddress,
       }),
+      bearer: bearerFrom(request),
     });
     return Response.json(payload);
   } catch (error) {
