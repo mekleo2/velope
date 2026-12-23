@@ -265,6 +265,11 @@ export function PocketControls() {
           </p>
           {pocket.mode === "local" && pocket.local.unlocked ? (
             <div className="grid gap-3">
+              {pocket.local.backupConfirmed && pocket.local.backupDirty ? (
+                <p className="text-sm text-muted">
+                  Your pocket key is backed up, but new local receipts or links were added since your last <span className="font-mono">.vpvault</span> download.
+                </p>
+              ) : null}
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => pocket.lock()}>
                   Lock
