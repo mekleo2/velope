@@ -7,13 +7,9 @@ import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/ki
 import { ProofCard } from "@/components/proof-card";
 import { apiPost, messageFrom } from "@/lib/client/api";
 import { humanActivityAmount } from "@/lib/client/pocket";
+import { MAINNET_SAMPLE_RECEIPT } from "@/lib/client/sampleReceipt";
 
-const SAMPLE_RECEIPT = {
-  amount: "12.50",
-  symbol: "USDT",
-  chain: "bsc",
-  memo: "Sample receipt — not a live payment",
-};
+const SAMPLE_HINT = "No settled mainnet receipt is bundled. Paste one into lib/client/sampleReceipt.ts as MAINNET_SAMPLE_RECEIPT, or drop the JSON below.";
 
 type Report = {
   verified: boolean;
@@ -40,9 +36,9 @@ function resultHeading(report: Report) {
 }
 
 function signatureCopy(value: string) {
-  if (value === "verified") return "Verified";
+  if (value === "verified") return "Verified — assets, amounts, recipient, refund address, and deadline";
   if (value === "invalid" || value === "failed") return "Invalid";
-  return "Not provided by route (verified via live BSC RPC)";
+  return "Not in this receipt";
 }
 
 function assetLabel(amount: unknown, symbol: unknown) {
@@ -63,6 +59,7 @@ export default function VerifyPage() {
   const [exposureAddress, setExposureAddress] = useState("");
   const [exposure, setExposure] = useState<{ balanceBnb: string; nonce: number; explorerUrl: string } | null>(null);
   const [exposureError, setExposureError] = useState("");
+  const [sampleNote, setSampleNote] = useState("");
 
   function loadFile(file: File) {
     setFilename(file.name);
@@ -99,12 +96,22 @@ export default function VerifyPage() {
       <div className="grid items-start gap-6 lg:grid-cols-12">
         <div className="grid gap-6 lg:col-span-7">
           <Card title="Check a payment receipt">
-            <p className="text-sm text-secondary">No wallet. Paste the JSON or drop the file. The check uses the 1Click signature and the live BSC transaction.</p>
+            <p className="text-sm text-secondary">No wallet. Paste the JSON or drop the file.</p>
+            <div className="grid gap-2 text-sm text-secondary">
+              <p><span className="text-fg">1Click quote signature.</span> Checks the assets, amounts, recipient, refund address, and deadline signed by 1Click. <span className="text-muted">1Click's SDK quote signature does not cover the confidentiality header.</span></p>
+              <p><span className="text-fg">Live BSC mainnet settlement.</span> Confirms the payout transaction directly on BSC RPC.</p>
+            </div>
             <button
               type="button"
               className="text-sm text-secondary hover:text-fg"
               onClick={() => {
-                const sample = JSON.stringify(SAMPLE_RECEIPT, null, 2);
+                setSampleNote("");
+                if (!MAINNET_SAMPLE_RECEIPT || typeof MAINNET_SAMPLE_RECEIPT !== "object") {
+                  setReport(null);
+                  setSampleNote(SAMPLE_HINT);
+                  return;
+                }
+                const sample = JSON.stringify(MAINNET_SAMPLE_RECEIPT, null, 2);
                 setText(sample);
                 setFilename("sample-receipt.json");
                 void check(sample);
@@ -156,11 +163,11 @@ export default function VerifyPage() {
                     <dd className="text-right">{asset || "BSC"}</dd>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <dt className="text-muted">1Click signature</dt>
+                    <dt className="text-muted">1Click quote signature</dt>
                     <dd className="text-right">{signatureCopy(report.quoteSignature)}</dd>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <dt className="text-muted">BSC transaction</dt>
+                    <dt className="text-muted">Live BSC mainnet settlement</dt>
                     <dd className="text-right">{report.chain.found ? "Confirmed" : "Not found"}</dd>
                   </div>
                   {report.chain.publicSender ? (
@@ -183,6 +190,7 @@ export default function VerifyPage() {
                 ) : null}
               </div>
             ) : null}
+            {sampleNote ? <Notice>{sampleNote}</Notice> : null}
             {error ? <Notice tone="danger">{error}</Notice> : null}
           </Card>
           <Card title="Check what BscScan sees">

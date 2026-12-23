@@ -1,4 +1,4 @@
-import type { TokenInfo } from "@/lib/types";
+import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
 import { parseUnits } from "@/lib/client/pocket";
 
 export const PAYOUT_CHAINS = [
@@ -71,19 +71,16 @@ export function hygieneCheck(rows: Array<{ kind: string; createdAt: string; amou
     : { level: "ok" as const, text: "No recent self-shield or wallet top-up matches this amount. Timing and size look decoupled." };
 }
 
-const STABLES = new Set(["USDT", "USDC", "DAI", "BUSD", "FDUSD"]);
-
-export function feeLine(fromSymbol: string, toSymbol: string) {
-  const same = fromSymbol.toUpperCase() === toSymbol.toUpperCase();
-  const stable = STABLES.has(fromSymbol.toUpperCase()) && STABLES.has(toSymbol.toUpperCase());
-  if (same || stable) return "1Click fee 0.01% on this stable or same-asset route. Velope adds 0%.";
-  return "1Click fee 0.20%. Velope adds 0% during beta.";
+export function feeLine() {
+  return "Velope app fee: 0% (no appFees requested). 1Click quote includes solver spread and network fee.";
 }
 
-export function feeSummary(fromSymbol: string, toSymbol: string) {
-  const same = fromSymbol.toUpperCase() === toSymbol.toUpperCase();
-  const stable = STABLES.has(fromSymbol.toUpperCase()) && STABLES.has(toSymbol.toUpperCase());
-  return `1Click fee: ${same || stable ? "0.01%" : "0.20%"} · Velope fee: 0%`;
+export function feeSummary(quote?: QuoteEnvelope | null) {
+  const inner = quote?.quote as { withdrawFee?: string; refundFee?: string } | undefined;
+  const bits = ["Velope app fee: 0% (no appFees requested)"];
+  const quoted = [inner?.withdrawFee ? `withdraw ${inner.withdrawFee}` : "", inner?.refundFee ? `refund ${inner.refundFee}` : ""].filter(Boolean);
+  bits.push(quoted.length ? quoted.join(", ") : "1Click quote includes solver spread/network fee");
+  return bits.join(" · ");
 }
 
 export type InvoicePayload = {

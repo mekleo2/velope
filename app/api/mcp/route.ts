@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "crypto";
 import { quoteDeadline } from "@/lib/server/addresses";
 import { decodeTransfer, loadTransaction } from "@/lib/server/bsc";
 import { oneClick } from "@/lib/server/oneclick";
@@ -108,7 +109,22 @@ async function previewQuote(args: Record<string, unknown>) {
   };
 }
 
+function authorize(request: Request) {
+  const expected = process.env.MCP_AUTH_TOKEN?.trim() ?? "";
+  if (!expected) return Response.json({ error: "MCP endpoint disabled" }, { status: 503 });
+  const header = request.headers.get("authorization") ?? "";
+  const token = /^Bearer\s+(.+)$/i.exec(header)?.[1]?.trim() ?? "";
+  const left = Buffer.from(token);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length || !timingSafeEqual(left, right)) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  return null;
+}
+
 export async function POST(request: Request) {
+  const denied = authorize(request);
+  if (denied) return denied;
   const body = (await request.json().catch(() => null)) as Rpc | null;
   if (!body || body.jsonrpc !== "2.0" || !body.method) {
     return failure(body?.id, -32600, "Invalid JSON-RPC request.");

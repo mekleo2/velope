@@ -127,7 +127,7 @@ export function QuotePreview({
           ) : null}
           <div className="flex justify-between gap-3">
             <dt className="text-secondary">Fees</dt>
-            <dd className="text-right">{feeSummary(fromSymbol, toSymbol)}</dd>
+            <dd className="text-right">{feeSummary(quote)}</dd>
           </div>
           <div className="flex justify-between gap-3">
             <dt className="text-secondary">Refunds</dt>

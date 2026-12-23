@@ -54,6 +54,7 @@ type Job = {
   envelope?: QuoteEnvelope | null;
   privateKey?: string;
 };
+type EphemeralKey = { address: string; privateKey: string; mode: "fresh-wallet" | "cash-link" };
 type RequestSource = "velope" | "eip681" | "address";
 
 let suppressSearchUntil = 0;
@@ -253,8 +254,21 @@ function PayoutScreen() {
   const [payTab, setPayTab] = useState<"send" | "batch" | "cash">("send");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [balancesReady, setBalancesReady] = useState(false);
+  const [freshCredentials, setFreshCredentials] = useState<EphemeralKey | null>(null);
   const appliedRequest = useRef("");
   const pendingSearch = useRef<string | null>(null);
+  const ephemeral = useRef<EphemeralKey | null>(null);
+
+  function clearEphemeral() {
+    ephemeral.current = null;
+  }
+
+  function heldKey(address: string, mode: EphemeralKey["mode"]) {
+    const held = ephemeral.current;
+    if (!held || held.mode !== mode) return undefined;
+    if (held.address.toLowerCase() !== address.trim().toLowerCase()) return undefined;
+    return held.privateKey;
+  }
 
   const syncBalances = useCallback((next: PocketBalance[]) => {
     setBalances(next);
@@ -363,6 +377,7 @@ function PayoutScreen() {
       if (!force && appliedRequest.current === signature) return;
       appliedRequest.current = signature;
       pendingSearch.current = null;
+      clearEphemeral();
       setRows((current) => {
         const first = current[0] ?? empty();
         return [{ ...first, address: to, amount: amount || first.amount, memo: note || first.memo }, ...current.slice(1)];
@@ -395,16 +410,21 @@ function PayoutScreen() {
   const dest = tokens.find((token) => token.assetId === destId);
 
   function update(index: number, patch: Partial<Row>) {
+    if (typeof patch.address === "string") {
+      const held = ephemeral.current;
+      if (!held || held.address.toLowerCase() !== patch.address.trim().toLowerCase()) clearEphemeral();
+    }
     setRows((current) => current.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)));
   }
 
   function fundFresh() {
-    const key = generatePrivateKey();
-    const fresh = privateKeyToAccount(key).address;
-    setRows([{ address: fresh, amount: "", memo: "Fresh operating wallet", state: "", }]);
+    const privateKey = generatePrivateKey();
+    const address = privateKeyToAccount(privateKey).address;
+    ephemeral.current = { address, privateKey, mode: "fresh-wallet" };
+    setFreshCredentials(null);
+    setRows([{ address, amount: "", memo: "Fresh operating wallet", state: "" }]);
     setGasUsd(3);
     setChain("bsc");
-    sessionStorage.setItem("velope.freshKey", key);
   }
 
   async function quoteJob(job: Job, account: string) {
@@ -460,7 +480,7 @@ function PayoutScreen() {
         fromSymbol: from.symbol,
         toSymbol: dest.symbol,
         row: index,
-        privateKey: sessionStorage.getItem("velope.freshKey") ?? undefined,
+        privateKey: payTab === "send" ? heldKey(row.address, "fresh-wallet") : undefined,
       }));
       if (gasUsd) {
         if (chain !== "bsc") throw new Error("The BNB gas drop is available on BSC payouts.");
@@ -502,6 +522,8 @@ function PayoutScreen() {
     try {
       const privateKey = generatePrivateKey();
       const payoutTo = privateKeyToAccount(privateKey).address;
+      ephemeral.current = { address: payoutTo, privateKey, mode: "cash-link" };
+      setFreshCredentials(null);
       await prepare([
         {
           payoutTo,
@@ -518,6 +540,7 @@ function PayoutScreen() {
         },
       ]);
     } catch (reason) {
+      clearEphemeral();
       setError(messageFrom(reason));
     } finally {
       setBusy(false);
@@ -529,6 +552,7 @@ function PayoutScreen() {
     setSentPayment(null);
     setJobs(null);
     setReviewPhase("review");
+    clearEphemeral();
   }
 
   function clearRequest() {
@@ -541,6 +565,7 @@ function PayoutScreen() {
     setExact(false);
     setDestId("");
     setRows((current) => current.map((row, index) => (index === 0 ? { ...row, address: "", amount: "" } : row)));
+    clearEphemeral();
     router.replace("/pay", { scroll: false });
   }
 
@@ -560,6 +585,7 @@ function PayoutScreen() {
     setWeights(defaultWeights(3));
     setCsv("");
     setCashAmount("");
+    clearEphemeral();
     router.replace("/pay", { scroll: false });
   }
 
@@ -579,6 +605,7 @@ function PayoutScreen() {
     try {
       const account = address.toLowerCase();
       let fundedLink = "";
+      let revealed: EphemeralKey | null = null;
       for (const job of jobs) {
         const depositAddress = job.envelope?.quote?.depositAddress;
         if (!depositAddress) throw new Error("Verified quote did not include a deposit address.");
@@ -587,9 +614,11 @@ function PayoutScreen() {
         const status = await pollStatus(depositAddress, job.envelope?.quote?.depositMemo);
         const payload = status?.statusPayload as { status?: string; swapDetails?: { destinationChainTxHashes?: Array<{ hash?: string }> } };
         const txHash = payload?.swapDetails?.destinationChainTxHashes?.find((item) => item.hash?.startsWith("0x"))?.hash;
+        const cash = Boolean(job.privateKey) && heldKey(job.payoutTo, "cash-link") === job.privateKey;
+        const fresh = Boolean(job.privateKey) && heldKey(job.payoutTo, "fresh-wallet") === job.privateKey;
         const record = {
           id: crypto.randomUUID(),
-          kind: job.privateKey ? ("cash" as const) : ("payout" as const),
+          kind: cash ? ("cash" as const) : ("payout" as const),
           createdAt: new Date().toISOString(),
           memo: job.memo,
           amount: job.amount,
@@ -601,13 +630,14 @@ function PayoutScreen() {
           status: payload?.status ?? "PROCESSING",
           signedQuote: job.envelope ?? undefined,
           statusPayload: status,
-          privateKey: job.privateKey,
+          privateKey: cash ? job.privateKey : undefined,
         };
         await saveActiveRecord(mode, account, record);
-        if (job.privateKey) fundedLink = `${window.location.origin}/claim#${job.privateKey}`;
+        if (cash && job.privateKey) fundedLink = `${window.location.origin}/claim#${job.privateKey}`;
+        if (fresh && ephemeral.current) revealed = { ...ephemeral.current };
       }
       if (fundedLink) setClaimUrl(fundedLink);
-      sessionStorage.removeItem("velope.freshKey");
+      if (revealed) setFreshCredentials(revealed);
       leftoverSent = summary;
       setSentPayment(summary);
       resetPayoutForm();
@@ -623,7 +653,7 @@ function PayoutScreen() {
   }
 
   const locked = mode === "local" && pocket.local.ready && !pocket.local.unlocked;
-  const modeName = payTab === "batch" ? "Batch" : payTab === "cash" ? "Cash Link" : "Send";
+  const modeName = payTab === "batch" ? "Batch" : payTab === "cash" ? "BNB Cash Link" : "Send";
   const summaryAmount = payTab === "cash" ? cashAmount : rows[0]?.amount || "";
   const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
   const choice = (active: boolean) => `h-8 rounded-lg border px-2.5 text-xs ${active ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`;
@@ -642,11 +672,16 @@ function PayoutScreen() {
             <Segmented
               nowrap
               value={payTab}
-              onChange={(id) => setPayTab(id === "batch" ? "batch" : id === "cash" ? "cash" : "send")}
+              onChange={(id) => {
+                clearEphemeral();
+                setFreshCredentials(null);
+                setClaimUrl("");
+                setPayTab(id === "batch" ? "batch" : id === "cash" ? "cash" : "send");
+              }}
               options={[
                 { id: "send", label: "Send" },
                 { id: "batch", label: "Batch / CSV" },
-                { id: "cash", label: "Cash Link" },
+                { id: "cash", label: "BNB Cash Link (native BNB only)", short: "BNB link" },
               ]}
             />
             {balancesReady && balances.length === 0 ? (
@@ -789,6 +824,18 @@ function PayoutScreen() {
                 {rows.length > 1 ? <p className="text-xs text-secondary">This review includes {rows.length} signatures.</p> : null}
                 {rows[0]?.state ? <Notice>{rows[0].state}</Notice> : null}
                 <Primary disabled={!address || busy} onClick={review}>Review payment</Primary>
+                {freshCredentials ? (
+                  <div className="rounded-xl border border-[rgba(212,175,106,0.45)] bg-[#1B1E23] p-4">
+                    <h3 className="text-sm font-medium">Fresh wallet credentials</h3>
+                    <p className="mt-1 text-sm text-secondary">Save this key now — not stored by Velope. This is not a BNB claim link.</p>
+                    <p className="mt-3 break-all font-mono text-xs">{freshCredentials.address}</p>
+                    <p className="mt-2 break-all font-mono text-xs">{freshCredentials.privateKey}</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <CopyButton value={`${freshCredentials.address}\n${freshCredentials.privateKey}`}>Copy key</CopyButton>
+                      <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm" onClick={() => setFreshCredentials(null)}>Dismiss</button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             ) : null}
             {payTab === "batch" ? (
@@ -850,7 +897,10 @@ function PayoutScreen() {
                     <input className="sr-only" type="file" accept=".csv,text/csv" onChange={(event) => event.target.files?.[0]?.text().then(setCsv)} />
                   </label>
                   <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm disabled:cursor-not-allowed disabled:border-white/10 disabled:text-muted" disabled={!csv.trim()} onClick={() => {
-                    try { setRows(parseCsv(csv)); } catch (reason) { setError(messageFrom(reason)); }
+                    try {
+                      clearEphemeral();
+                      setRows(parseCsv(csv));
+                    } catch (reason) { setError(messageFrom(reason)); }
                   }}>
                     Use CSV
                   </button>
@@ -860,7 +910,7 @@ function PayoutScreen() {
             ) : null}
             {payTab === "cash" ? (
               <div className="mt-5 grid gap-4">
-                <p className="text-sm text-secondary">Send BNB with a link. The key is only in the #fragment and in this browser.</p>
+                <p className="text-sm text-secondary">BNB Cash Link (native BNB only). The key stays in the link fragment and is not stored by Velope. Do not send BEP-20 tokens to a claim link — this page can only sweep native BNB.</p>
                 <Field label="Pay from">
                   <select className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
                     <option value="">Choose</option>
@@ -927,6 +977,7 @@ function PayoutScreen() {
           sent={sentPayment}
           error={reviewPhase === "review" ? error : ""}
           onCancel={() => {
+            clearEphemeral();
             setJobs(null);
             setReviewPhase("review");
           }}

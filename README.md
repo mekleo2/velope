@@ -1,74 +1,76 @@
 # Velope
 
-Private pocket for BNB Smart Chain. Get paid into a shared EVM receive address, swap inside a NEAR confidential balance, and pay out on BSC Mainnet (chain ID 56). Built for the BNB Chain Privacy Hackathon, NEAR Intents track, confidential payments.
+Private spending pocket for BNB Smart Chain, built for the BNB Chain Privacy Hackathon (NEAR Intents — Confidential Payments).
 
-Private by default inside the pocket. Your main wallet does not appear on the outbound BSC payout. Inbound and outbound timing and amounts are decoupled. A payment receipt is exported only when you choose.
+Velope is pocket-first. You create or import a pocket in the browser, top up only what you plan to spend, and pay, swap, or send a native-BNB cash link from that balance. Moves inside the pocket settle through NEAR Confidential Intents, so they do not cost BSC gas. The main wallet is used only when you choose to fund a top-up. There is no Velope database, no custom contract, and no sync relay.
 
-Two ways to sign, and they are separate accounts:
+## 60-second judge check
 
-- Connect Wallet stays the default. A hardware wallet keeps the key off this page. The review step is what you check before approving a signature.
-- A private pocket can sign on this device with no wallet extension. The key stays in memory until you lock the page, close the tab, or leave it idle for 15 minutes. The encrypted `.vpvault` file is the copy you keep. Browser storage can be cleared, including in a private window or after inactivity on iOS Safari. AES-256-GCM protects that saved backup. The signature itself is still a standard ERC-191 signature.
+No wallet and no funds required.
 
-What is specific to Velope, in plain words: a checkable payment receipt, a `#fragment` cash link, a client-side timing check, and the local encrypted pocket.
+1. Open `/verify`.
+2. **Inspect live mainnet proof.** Paste any public BSC payout hash. The card reads the transaction from BSC RPC and shows the public sender. A pocket payout should not list the user's main wallet as that sender. If no wallet is connected, the card stays in Judge Mode.
+3. **Check a payment receipt.** Paste a receipt JSON exported from Activity, or drop a settled receipt into `lib/client/sampleReceipt.ts` as `MAINNET_SAMPLE_RECEIPT` and use **Load sample receipt**. The page separates two checks:
+   - The 1Click quote signature covers assets, amounts, recipient, refund address, and deadline.
+   - The live BSC lookup confirms the payout transaction.
+4. **Check what BscScan sees.** Look up any BSC address. That view is the public balance and nonce only. It is not the pocket balance.
 
-Velope adds no fee on top of the 1Click partner tier (`appFees` omitted, 0% during beta). A stable or same-asset route is 0.01% (1 bp). Other routes are 0.20% (20 bps).
+A live top-up or payout needs a pocket, a passphrase, and a small BSC deposit. That is optional for the path above.
 
-## Stateless architecture
+## Architecture and cryptography
 
-No database. No custom Solidity. No server-side custody of balances, memos, keys, or history. The Next.js server only proxies 1Click and reads public BSC data. Activity, contacts, cash-link reclaim keys, and receipts stay in IndexedDB, encrypted with AES-GCM from the unlock signature.
+- Pocket key: generated in the browser, held in memory, cleared on lock, after 15 minutes idle, and on `pagehide`.
+- `.vpvault` v3: PBKDF2-SHA-256, 600,000 iterations, AES-256-GCM. The authentication data binds format, version, kind, KDF, iterations, salt, and IV. v1 and v2 files still import. The file is the copy that survives a cleared browser.
+- IndexedDB stores the encrypted pocket, not a plaintext key. iOS Safari can evict IndexedDB after about 7 days of inactivity. The `.vpvault` file does not depend on that.
+- Encrypted Sync QR: one static `vpsync1:` frame for a normal history. HKDF-SHA-256 (`velope:sync-qr:v1` + pocket address), deflate-raw, AES-256-GCM with address-bound additional data. The payload has no private key and no raw 1Click receipt. Full receipts stay on the device that created them and inside `.vpvault`.
+- Cash links are native BNB only. The ephemeral key is in the URL fragment (`/claim#…`), which the browser does not send to the server. The claim page sweeps BNB and leaves gas. It cannot sweep BEP-20.
+- A fresh operating wallet key, if you fund one from Send, stays in memory for that address only and is shown once after confirmation. Velope does not write it to `sessionStorage` or turn it into a claim link.
+- Signing is ERC-191 `personal_sign`. The recovery byte is normalized before `POST /v0/auth/authenticate` and `POST /v0/submit-intent`. Quote responses are checked against 1Click's ed25519 quote key before a deposit address is shown.
 
-| Surface | What it is |
-| --- | --- |
-| `/verify` | Public Payment receipt checker. No wallet. Verifies the 1Click signature and the BSC transaction. |
-| `/claim#key` | Recipient page. The key stays in the URL fragment and is never sent to the server. |
-| `/pay#fragment` | Invoice link. The invoice JSON stays in the fragment. |
-| `/api/mcp` | Read-only JSON-RPC tools: `verify_receipt` and `preview_quote` (`dry: true`). No private keys. |
-| `/api/orders` | Confidential limit orders on `POST /v0/orders`, funded with the same ERC-191 intent signature as a swap. |
+## Honest threat model
 
-## What it does not do
-
-No DCA scheduler. No batches above 10 signatures. No call to invite-only `GET /v0/account/history`. Limit orders are only the 1Click `LIMIT` type, and they stay in the pocket.
-
-## Architecture
-
-- Next.js App Router, TypeScript, wagmi, viem, Tailwind CSS.
-- Wallet connect is an EVM browser wallet on BSC Mainnet. Pocket unlock is an ERC-191 `personal_sign` sent to `POST /v0/auth/authenticate`. The recovery byte is normalized to `{0, 1}` and encoded as `secp256k1:<base58>` before authenticate and `POST /v0/submit-intent`. The `intent.payload` string from `POST /v0/generate-intent` is signed unchanged.
-- `NEAR_INTENTS_API_KEY`, `BSC_PROOF_RPC_URL`, and `BSCSCAN_API_KEY` stay on the server. The browser sends `Authorization: Bearer <accessToken>` and the proxy forwards it beside `X-API-Key`. Tokens are not written to disk.
-- Quote responses are checked against 1Click's ed25519 quote key before any `depositAddress` or `chainDepositAddresses` is returned.
-- Self-shield quotes use `refundType: ORIGIN_CHAIN` and call `POST /v0/deposit/submit` after the BSC transfer. Swaps and payouts use `refundType: CONFIDENTIAL_INTENTS`.
-- The receive card is labeled Shared EVM Receive Address. Badges come only from `chainDepositAddresses`.
-- The proof card reads a payout with `eth_getTransactionByHash` and `eth_getTransactionReceipt` on `BSC_PROOF_RPC_URL` (NodeReal or Ankr). If that URL is unset and `BSCSCAN_API_KEY` is set, the fallback is `https://api.etherscan.io/v2/api?chainid=56`. It does not use the retired v1 explorer API, and it never calls `eth_getLogs` on `bsc-dataseed.bnbchain.org`.
-
-## Threat model
-
-| Observer | What holds | Limit |
+| Observer | What they can see | What they cannot treat as hidden |
 | --- | --- | --- |
-| BscScan | The main wallet is not the sender of a pocket payout. Timing and amounts can differ from the inbound transfer. | A self-shield deposit from the connected wallet is public and can be clustered. |
-| A client or recipient | The payer of the receive address does not see the pocket. Payouts are separate transfers. | Each payout is its own settlement, not a shared batch contract. |
-| 1Click operator | Public chains do not show internal swaps or balances. | The operator can still see confidential-swap metadata. This app does not claim cryptographic privacy against the operator. |
-| This server | No history or keys are stored. | The partner API key can request quotes. Do not log bearer tokens. |
-| A shared link | `/claim` and `/pay` put secrets in the URL fragment, which browsers do not send to the server. | Anyone who receives the fragment can use it. Café mode only hides amounts on this screen. |
+| BscScan | A pocket payout's public sender is the solver path, not the user's main wallet, when the funds already sit in the pocket. Timing and size can differ from the inbound deposit. | A self-shield or BSC top-up from a connected wallet is a public deposit. Native BNB cash-link sweeps are public. |
+| 1Click | Quotes, amounts, assets, recipients, and confidential-intent metadata for anything this app submits. | This app does not claim cryptographic privacy from the operator. |
+| Quote signature | Assets, amounts, recipient, refund address, deadline, and the quoted deposit fields the SDK canonicalizes. | `confidentiality` is not in the signed payload. Market quotes do not set that field. Receive quotes and limit orders send `confidentiality: "basic"`, and the signature still does not cover it. |
+| This server | Proxies 1Click and reads public chain data. It does not store balances, memos, keys, or history. | The partner API key can request quotes. `/api/mcp` stays closed unless `MCP_AUTH_TOKEN` is set. |
+| A shared link | `/claim` and invoice fragments stay on the client. | Anyone who receives the fragment can use it. Café mode only hides amounts on this screen. |
 
-Terms of Service §7.1 apply. Do not use prohibited privacy claims. Keep every public sentence inside the limits in the table above.
+Velope adds no `appFees` on quotes. The review card says that, and it does not invent a 1Click percentage. The quote itself includes solver spread and network cost. There is no extra Velope fee line.
+
+## External network map
+
+| Destination | Who calls it | What leaves the device |
+| --- | --- | --- |
+| `https://1click.chaindefuser.com` | Server proxy, with `X-API-Key` and the user's bearer | Account, assets, amounts, recipients, quotes, orders, status. Not the pocket key. |
+| `https://rpc.mainnet.near.org`, `https://free.rpc.fastnear.com` | Server | `intents.near` `current_salt` only. |
+| `BSC_PROOF_RPC_URL`, or `https://api.etherscan.io/v2/api?chainid=56` if only `BSCSCAN_API_KEY` is set | Server proof, exposure, and receipt checks | A public transaction hash or address. `bsc-dataseed` is rejected as the proof RPC. |
+| `https://bsc-dataseed.bnbchain.org`, `https://bsc-dataseed1.defibit.io`, `https://bsc-dataseed1.ninicoin.io`, `https://bsc-rpc.publicnode.com` | Browser wallet, top-up, and the BNB claim sweep | Public BSC reads, and the claim transaction. |
+| `https://bscscan.com`, Telegram, WhatsApp | Only if the user opens the link | Nothing until that click. |
+
+No analytics SDK and no database. Wallet connect is an injected browser wallet, not a WalletConnect relay.
 
 ## Local setup
 
 ```bash
 cp .env.example .env.local
-# set NEAR_INTENTS_API_KEY from the partner dashboard
 npm install
 npm run dev
 ```
 
+Production environment:
+
+| Variable | Required | Role |
+| --- | --- | --- |
+| `NEAR_INTENTS_API_KEY` | Yes | Server-only 1Click partner key. |
+| `BSC_PROOF_RPC_URL` | Yes for proof | NodeReal, Ankr, or another non-dataseed BSC endpoint. |
+| `BSCSCAN_API_KEY` | No | Fallback proof reader via Etherscan v2, chain id 56. |
+| `NEXT_PUBLIC_ENABLE_DEBUG` | Keep `false` | Opens `/debug` and `/api/quote/probe` only when `true`. |
+| `MCP_AUTH_TOKEN` | No | Bearer token for `/api/mcp`. If unset, the route returns 503. |
+
 `npm run build` typechecks, then builds.
 
-## Vercel
+## What it does not do
 
-Set the same server variables in the project settings. `NEXT_PUBLIC_ENABLE_DEBUG` should stay `false` outside the Week 1 gate.
-
-## Week 1 gate
-
-1. Partner key present.
-2. `/debug` shows active tokens and a normalized recovery byte of 0 or 1.
-3. Receive response lists only chains 1Click returned.
-4. Smallest live self-shield that clears the bridge minimum, then a payout for a different amount. Paste that payout hash into Judge Mode yourself. Do not commit a personal transaction hash.
+No zero-knowledge claim. No promise that the public chain or the 1Click operator is blind. No DCA scheduler. No batch above 10 signatures. No invite-only account-history API. Limit orders use 1Click `LIMIT` and appear only when that partner key is allowed to call `/v0/orders`.

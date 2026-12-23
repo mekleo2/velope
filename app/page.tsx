@@ -56,7 +56,7 @@ function MetalPocketCard({ preview }: { preview: boolean }) {
           <div className="flex items-center justify-between gap-2">
             <p className="display text-2xl">Velope</p>
             <span className="flex items-center gap-1.5">
-              {preview ? <span className="tag text-secondary">Preview</span> : null}
+              <span className="tag text-secondary">Sample preview</span>
               <span className="tag text-secondary">0 BSC gas · Off-chain settlement</span>
             </span>
           </div>

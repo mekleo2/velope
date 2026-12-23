@@ -78,7 +78,7 @@ export default function ClaimPage() {
       const balance = await client.getBalance({ address: account.address });
       setBalance(balance.toString());
       if (balance === 0n) {
-        setNote("Already claimed.");
+        setNote("Already claimed or empty.");
         return;
       }
       const rawGasPrice = await client.getGasPrice();
@@ -116,14 +116,14 @@ export default function ClaimPage() {
   const empty = balance === "0";
   return (
     <Shell audience="public">
-      <Card title="Claim BNB">
-        <p className="text-sm text-muted">The key stays in this page. It is not sent to Velope.</p>
+      <Card title="Native BNB claim link">
+        <p className="text-sm text-muted">Native BNB only. The key stays in this page and is not sent to Velope. BEP-20 tokens sent here cannot be swept.</p>
         <Primary disabled={busy || !key} onClick={() => check()}>
           Check balance
         </Primary>
         {holder ? <p className="break-all font-mono text-xs">{holder}</p> : null}
         {balance !== null ? (
-          <p className="discreet text-sm">{empty ? "Already claimed." : `${formatDisplay(balance, 18)} BNB`}</p>
+          <p className="discreet text-sm">{empty ? "Already claimed or empty." : `${formatDisplay(balance, 18)} BNB`}</p>
         ) : null}
         {!empty ? (
           <>

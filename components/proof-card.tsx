@@ -5,11 +5,7 @@ import { Card, Field, Notice, Primary, Segmented, inputClass } from "@/component
 import { apiPost, messageFrom } from "@/lib/client/api";
 import { formatPretty, formatUnits } from "@/lib/client/pocket";
 
-const TOKENS: Record<string, { symbol: string; decimals: number }> = {
-  "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d": { symbol: "USDC", decimals: 18 },
-  "0x55d398326f99059ff775485246999027b3197955": { symbol: "USDT", decimals: 18 },
-  "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c": { symbol: "BNB", decimals: 18 },
-};
+import { knownToken } from "@/lib/knownTokens";
 
 function groupHuman(value: string) {
   const [whole, fraction] = value.split(".");
@@ -18,10 +14,16 @@ function groupHuman(value: string) {
 }
 
 function amountLabel(proof: ChainProof) {
-  const known = proof.tokenContract ? TOKENS[proof.tokenContract.toLowerCase()] : undefined;
-  const decimals = proof.native ? 18 : known?.decimals ?? 18;
-  const symbol = proof.native ? "BNB" : known?.symbol ?? "token";
-  if (!/^\d+$/.test(proof.transferredAmount)) return proof.transferredAmount;
+  if (proof.native) {
+    if (!/^\d+$/.test(proof.transferredAmount)) return proof.transferredAmount;
+    return `${groupHuman(formatPretty(formatUnits(proof.transferredAmount, 18)))} BNB`;
+  }
+  const known = knownToken(proof.tokenContract);
+  const decimals = proof.decimals ?? known?.decimals;
+  const symbol = known?.symbol ?? "token";
+  if (decimals == null || !/^\d+$/.test(proof.transferredAmount)) {
+    return `${proof.transferredAmount} (raw units)`;
+  }
   return `${groupHuman(formatPretty(formatUnits(proof.transferredAmount, decimals)))} ${symbol}`;
 }
 
@@ -44,6 +46,7 @@ export type ChainProof = {
   transferredAmount: string;
   tokenContract: string | null;
   native: boolean;
+  decimals?: number;
   blockNumber: string | null;
   timestamp: number | null;
   explorerUrl: string;
