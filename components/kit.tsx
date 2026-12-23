@@ -99,6 +99,11 @@ function WalletButton() {
   const { disconnect } = useDisconnect();
   const { switchChain } = useSwitchChain();
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const openWallet = () => setOpen(true);
+    window.addEventListener("velope-open-wallet", openWallet);
+    return () => window.removeEventListener("velope-open-wallet", openWallet);
+  }, []);
   if (!isConnected) {
     return (
       <>

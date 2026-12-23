@@ -28,9 +28,12 @@ type Secret = Plain & { key: CryptoKey; salt: Uint8Array };
 export type LocalSnapshot = {
   unlocked: boolean;
   address: `0x${string}` | null;
+  savedAddress: `0x${string}` | null;
+  saved: boolean;
   backupConfirmed: boolean;
   backupDirty: boolean;
   busy: boolean;
+  ready: boolean;
 };
 
 export type LocalVaultFile = {
@@ -40,16 +43,29 @@ export type LocalVaultFile = {
   salt: string;
   iv: string;
   cipher: string;
+  address?: string;
 };
 
-const EMPTY: LocalSnapshot = { unlocked: false, address: null, backupConfirmed: false, backupDirty: false, busy: false };
+const SERVER_SNAPSHOT: LocalSnapshot = {
+  unlocked: false,
+  address: null,
+  savedAddress: null,
+  saved: false,
+  backupConfirmed: false,
+  backupDirty: false,
+  busy: false,
+  ready: false,
+};
 
 let secret: Secret | null = null;
 let busy = false;
 let paused = 0;
 let timer = 0;
 let bound = false;
-let snapshot: LocalSnapshot = EMPTY;
+let saved = false;
+let savedAddress: `0x${string}` | null = null;
+let metaReady = false;
+let snapshot: LocalSnapshot = SERVER_SNAPSHOT;
 const listeners = new Set<() => void>();
 
 function bytesToB64(bytes: Uint8Array) {
@@ -85,17 +101,32 @@ function publish() {
     ? {
         unlocked: true,
         address: secret.address,
+        savedAddress: secret.address,
+        saved: true,
         backupConfirmed: secret.backupConfirmed,
         backupDirty: secret.backupDirty,
         busy,
+        ready: metaReady,
       }
-    : { ...EMPTY, busy };
+    : {
+        unlocked: false,
+        address: null,
+        savedAddress,
+        saved,
+        backupConfirmed: false,
+        backupDirty: false,
+        busy,
+        ready: metaReady,
+      };
   if (
     snapshot.unlocked === next.unlocked &&
     snapshot.address === next.address &&
+    snapshot.savedAddress === next.savedAddress &&
+    snapshot.saved === next.saved &&
     snapshot.backupConfirmed === next.backupConfirmed &&
     snapshot.backupDirty === next.backupDirty &&
-    snapshot.busy === next.busy
+    snapshot.busy === next.busy &&
+    snapshot.ready === next.ready
   ) {
     return;
   }
@@ -148,6 +179,10 @@ export function getLocalSnapshot() {
   return snapshot;
 }
 
+export function getLocalServerSnapshot() {
+  return SERVER_SNAPSHOT;
+}
+
 export function peekLocalAddress() {
   return secret?.address ?? null;
 }
@@ -196,6 +231,8 @@ function adopt(plain: Plain, key: CryptoKey, salt: Uint8Array) {
     activity: plain.activity ?? [],
     links: plain.links ?? [],
   };
+  saved = true;
+  savedAddress = address;
   bindIdle();
   armIdle();
   publish();
@@ -227,6 +264,8 @@ async function writeRow(row: LocalVaultFile) {
 async function writeSecret() {
   if (!secret) return;
   const packed = await encryptPlain(secret.key, plainOf(secret));
+  saved = true;
+  savedAddress = secret.address;
   await writeRow({
     v: 2,
     kdf: "PBKDF2-SHA-256",
@@ -234,7 +273,30 @@ async function writeSecret() {
     salt: bytesToB64(secret.salt),
     iv: packed.iv,
     cipher: packed.cipher,
+    address: secret.address,
   });
+}
+
+async function persistPublicAddress(address: `0x${string}`) {
+  saved = true;
+  savedAddress = address;
+  const row = await readRow();
+  if (!row || row.address === address) return;
+  await writeRow({ ...row, address });
+}
+
+export async function hydrateLocalMeta() {
+  try {
+    const row = await readRow();
+    saved = Boolean(row?.v === 2 && row.cipher && row.salt && row.iv);
+    savedAddress = saved && row?.address && /^0x[0-9a-fA-F]{40}$/.test(row.address) ? (row.address as `0x${string}`) : null;
+  } catch {
+    saved = false;
+    savedAddress = null;
+  } finally {
+    metaReady = true;
+    publish();
+  }
 }
 
 async function askPersist() {
@@ -290,6 +352,7 @@ export async function unlockLocalPocket(passphrase: string) {
       throw new Error("That passphrase did not open this pocket.");
     }
     adopt(plain, key, salt);
+    if (secret) await persistPublicAddress(secret.address);
   });
 }
 

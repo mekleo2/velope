@@ -69,10 +69,19 @@ export default function ReceivePage() {
   }, []);
 
   useEffect(() => {
-    if (!address) return;
+    if (!address) {
+      setUnlocked(false);
+      return;
+    }
+    if (pocket.mode === "local" && pocket.sessionStatus === "ready") {
+      setUnlocked(true);
+      return;
+    }
     const session = readSession(address);
-    if (session?.address === address.toLowerCase() && (pocket.mode === "local" || readUnlockSignature())) setUnlocked(true);
-  }, [address]);
+    if (session?.address === address.toLowerCase() && session.accessExpiresAt > Date.now() && (pocket.mode === "local" || readUnlockSignature())) {
+      setUnlocked(true);
+    }
+  }, [address, pocket.mode, pocket.sessionStatus]);
 
   useEffect(() => {
     if (!unlocked || !account || autoLoaded.current) return;
@@ -282,14 +291,20 @@ export default function ReceivePage() {
   return (
     <Shell>
       <div className="grid gap-4">
-        {unlocked ? (
+        {pocket.mode === "local" && pocket.sessionStatus === "failed" ? (
+          <Card title="Pocket session">
+            <p className="text-sm text-muted">The private pocket is open on this device, but the session did not start.</p>
+            {error ? <Notice tone="danger">{error}</Notice> : null}
+            <Primary onClick={() => pocket.retrySession()}>Retry session</Primary>
+          </Card>
+        ) : pocket.mode === "local" && pocket.sessionStatus === "opening" ? (
+          <p className="text-sm text-muted">Opening the pocket session…</p>
+        ) : unlocked ? (
           <p className="w-fit rounded-full border border-ok/40 bg-surface px-3 py-2 text-sm text-ok">Pocket unlocked</p>
-        ) : (
+        ) : pocket.mode === "local" || (pocket.local.saved && !pocket.local.unlocked) ? null : (
         <Card title="Unlock the pocket">
           <p className="text-sm text-muted">
-            {pocket.mode === "local"
-              ? "One off-chain signature from the private pocket on this device. No wallet popup and no BSC gas."
-              : "One off-chain signature proves this wallet owns the pocket. No BSC gas, and no NEAR wallet."}
+            One off-chain signature proves this wallet owns the pocket. No BSC gas, and no NEAR wallet.
           </p>
           <Primary disabled={!address || busy} onClick={unlock}>
             Sign to unlock
