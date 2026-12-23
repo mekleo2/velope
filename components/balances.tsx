@@ -4,16 +4,19 @@ import { useEffect, useState } from "react";
 import { useAccount } from "wagmi";
 import { Notice } from "@/components/kit";
 import { RefreshButton } from "@/components/feedback";
+import { useActivePocket } from "@/components/pocket-mode";
 import { apiGet, ensureSession, messageFrom } from "@/lib/client/api";
 import { formatDisplay, parseBalances, parseTokens, ACTIVITY_REFRESH, BALANCE_REFRESH } from "@/lib/client/pocket";
 
 export function PocketBalances() {
-  const { address } = useAccount();
+  const { address: wallet } = useAccount();
+  const pocket = useActivePocket();
+  const address = pocket.address ?? (pocket.mode === "external" ? wallet : undefined);
   const [lines, setLines] = useState<string[]>([]);
   const [error, setError] = useState("");
 
   async function load() {
-    if (!address) throw new Error("Connect a wallet first.");
+    if (!address) throw new Error(pocket.mode === "local" ? "Unlock the private pocket first." : "Connect a wallet first.");
     setError("");
     try {
       const session = await ensureSession(address.toLowerCase());

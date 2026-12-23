@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useAccount, useSendTransaction, useSignMessage, useWriteContract } from "wagmi";
+import { useAccount, useSendTransaction, useWriteContract } from "wagmi";
 import { bsc as bscChain } from "wagmi/chains";
 import { CopyButton, RefreshButton } from "@/components/feedback";
+import { LocalBackupNote, useActivePocket } from "@/components/pocket-mode";
 import { QrFrame } from "@/components/qr-frame";
 import { TokenCombobox } from "@/components/token-combobox";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
@@ -14,7 +15,7 @@ import { formatWalletError } from "@/lib/client/wallet-error";
 import { chainBadges, hasBscBadge, isNativeToken, parseTokens, parseUnits, quoteOf } from "@/lib/client/pocket";
 import { encodeFragment, type InvoicePayload } from "@/lib/client/suite";
 import { readSession, readUnlockSignature, rememberUnlockSignature, writeSession } from "@/lib/client/session";
-import { saveActivity } from "@/lib/client/vault";
+import { saveActiveRecord } from "@/lib/client/localPocket";
 import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
 
 const erc20Transfer = [
@@ -31,8 +32,11 @@ const erc20Transfer = [
 ] as const;
 
 export default function ReceivePage() {
-  const { address, chainId } = useAccount();
-  const { signMessageAsync } = useSignMessage();
+  const wallet = useAccount();
+  const pocket = useActivePocket();
+  const address = pocket.address;
+  const chainId = wallet.chainId;
+  const { signMessageAsync } = pocket;
   const { sendTransactionAsync } = useSendTransaction();
   const { writeContractAsync } = useWriteContract();
   const [unlocked, setUnlocked] = useState(false);
@@ -66,17 +70,18 @@ export default function ReceivePage() {
 
   useEffect(() => {
     if (!address) return;
-    const session = readSession();
-    if (session?.address === address.toLowerCase() && readUnlockSignature()) setUnlocked(true);
+    const session = readSession(address);
+    if (session?.address === address.toLowerCase() && (pocket.mode === "local" || readUnlockSignature())) setUnlocked(true);
   }, [address]);
 
   useEffect(() => {
     if (!unlocked || !account || autoLoaded.current) return;
+    if (pocket.mode === "local" && !pocket.local.backupConfirmed) return;
     autoLoaded.current = true;
     void loadReceive().catch(() => undefined);
     // Load once when a stored session is already unlocked.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unlocked, account]);
+  }, [unlocked, account, pocket.mode, pocket.local.backupConfirmed]);
 
   async function unlock() {
     if (!address) return;
@@ -84,7 +89,7 @@ export default function ReceivePage() {
     setError("");
     try {
       const signed = await signAuthPayload(address, (message) => signMessageAsync({ message }));
-      rememberUnlockSignature(signed.raw);
+      if (pocket.mode === "external") rememberUnlockSignature(signed.raw);
       const auth = (await apiPost("/api/auth/authenticate", {
         signedData: signed.signedData,
       })) as { accessToken: string; refreshToken: string; expiresIn: number; refreshExpiresIn: number };
@@ -140,6 +145,10 @@ export default function ReceivePage() {
 
   async function shield() {
     if (!address || !account) return;
+    if (!wallet.address) {
+      setError("Connect a wallet to send the self-shield. That deposit stays public on BSC. The pocket only receives it.");
+      return;
+    }
     if (chainId !== 56) {
       setError("Switch the wallet to BSC Mainnet before a self-shield deposit.");
       return;
@@ -182,22 +191,19 @@ export default function ReceivePage() {
             args: [depositAddress as `0x${string}`, BigInt(smallest)],
           });
       await apiPost("/api/deposit", { txHash, depositAddress });
-      const signature = readUnlockSignature();
-      if (signature) {
-        await saveActivity(signature, account, {
-          id: crypto.randomUUID(),
-          kind: "shield",
-          createdAt: new Date().toISOString(),
-          memo: "Self-shield from the connected wallet",
-          amount,
-          symbol: token.symbol,
-          assetId: token.assetId,
-          depositAddress,
-          txHash,
-          status: "PENDING_DEPOSIT",
-          signedQuote: envelope ?? undefined,
-        });
-      }
+      await saveActiveRecord(pocket.mode, account, {
+        id: crypto.randomUUID(),
+        kind: "shield",
+        createdAt: new Date().toISOString(),
+        memo: "Self-shield from the connected wallet",
+        amount,
+        symbol: token.symbol,
+        assetId: token.assetId,
+        depositAddress,
+        txHash,
+        status: "PENDING_DEPOSIT",
+        signedQuote: envelope ?? undefined,
+      });
       setNote(`Deposit submitted. BSC tx ${txHash}. This self-shield remains visible on BSC.`);
     } catch (reason) {
       setError(formatWalletError(reason));
@@ -281,7 +287,9 @@ export default function ReceivePage() {
         ) : (
         <Card title="Unlock the pocket">
           <p className="text-sm text-muted">
-            One off-chain signature proves this wallet owns the pocket. No BSC gas, and no NEAR wallet.
+            {pocket.mode === "local"
+              ? "One off-chain signature from the private pocket on this device. No wallet popup and no BSC gas."
+              : "One off-chain signature proves this wallet owns the pocket. No BSC gas, and no NEAR wallet."}
           </p>
           <Primary disabled={!address || busy} onClick={unlock}>
             Sign to unlock
@@ -299,6 +307,8 @@ export default function ReceivePage() {
         {tab === "receive" ? (
         <>
         <Card title="Shared EVM Receive Address">
+          {pocket.mode === "local" && !pocket.local.backupConfirmed ? <LocalBackupNote /> : (
+          <>
           <p className="text-sm text-muted">
             BSC · ETH · Base · Arbitrum · and every other EVM chain 1Click returns on this address.
             It is not labeled as only your BSC address.
@@ -337,6 +347,8 @@ export default function ReceivePage() {
           {!bscListed && quote ? (
             <Notice>BSC was not in chainDepositAddresses. Inbound BSC funding uses a one-time quote, not a made-up badge.</Notice>
           ) : null}
+          </>
+          )}
         </Card>
         <Card title="Create Private Invoice Link">
           <Field label="Invoice token">

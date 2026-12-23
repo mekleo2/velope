@@ -8,6 +8,7 @@ import { injected } from "wagmi/connectors";
 import type { Connector } from "wagmi";
 import { PocketBalances } from "@/components/balances";
 import { useDiscreet } from "@/components/discreet";
+import { PocketControls } from "@/components/pocket-mode";
 
 const links = [
   ["/receive", "Receive"],
@@ -55,6 +56,7 @@ export function Shell({ children, audience = "app" }: { children: React.ReactNod
           <WalletButton />
         </div>
       </header>
+      <PocketControls />
       <nav className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {links.map(([href, label]) => {
           const segments = pathname.split("/").filter(Boolean);

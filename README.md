@@ -2,7 +2,14 @@
 
 Private pocket for BNB Smart Chain. Get paid into a shared EVM receive address, swap inside a NEAR confidential balance, and pay out on BSC Mainnet (chain ID 56). Built for the BNB Chain Privacy Hackathon, NEAR Intents track, confidential payments.
 
-Private by default inside the pocket. The main wallet does not appear on outbound BSC payouts. Inbound and outbound timing and amounts are decoupled. A payment receipt is exported only when the user chooses.
+Private by default inside the pocket. Your main wallet does not appear on the outbound BSC payout. Inbound and outbound timing and amounts are decoupled. A payment receipt is exported only when you choose.
+
+Two ways to sign, and they are separate accounts:
+
+- Connect Wallet stays the default. A hardware wallet keeps the key off this page. The review step is what you check before approving a signature.
+- A private pocket can sign on this device with no wallet extension. The key stays in memory until you lock the page, close the tab, or leave it idle for 15 minutes. The encrypted `.vpvault` file is the copy you keep. Browser storage can be cleared, including in a private window or after inactivity on iOS Safari. AES-256-GCM protects that saved backup. The signature itself is still a standard ERC-191 signature.
+
+What is specific to Velope, in plain words: a checkable payment receipt, a `#fragment` cash link, a client-side timing check, and the local encrypted pocket.
 
 Velope adds no fee on top of the 1Click partner tier (`appFees` omitted, 0% during beta). A stable or same-asset route is 0.01% (1 bp). Other routes are 0.20% (20 bps).
 
@@ -64,4 +71,4 @@ Set the same server variables in the project settings. `NEXT_PUBLIC_ENABLE_DEBUG
 1. Partner key present.
 2. `/debug` shows active tokens and a normalized recovery byte of 0 or 1.
 3. Receive response lists only chains 1Click returned.
-4. Smallest live self-shield that clears the bridge minimum, then a payout for a different amount. The live payout above is that settlement.
+4. Smallest live self-shield that clears the bridge minimum, then a payout for a different amount. Paste that payout hash into Judge Mode yourself. Do not commit a personal transaction hash.

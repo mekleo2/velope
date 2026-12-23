@@ -5,9 +5,11 @@ import { createPublicClient, fallback, http, isAddress } from "viem";
 import { bsc } from "viem/chains";
 import { useAccount } from "wagmi";
 import { MaskedLink } from "@/components/masked-link";
+import { useActivePocket } from "@/components/pocket-mode";
 import { ProofCard } from "@/components/proof-card";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, messageFrom } from "@/lib/client/api";
+import { exportLocalVault, listLocalActivity, listLocalContacts, listLocalLinks, peekLocalKey, saveLocalActivity, saveLocalContact, saveLocalLink } from "@/lib/client/localPocket";
 import { buildReceiptPdf, downloadBlob } from "@/lib/client/pdf";
 import { ACTIVITY_REFRESH, humanActivityAmount } from "@/lib/client/pocket";
 import { readUnlockSignature } from "@/lib/client/session";
@@ -38,7 +40,9 @@ function readFinal(body: Record<string, unknown>) {
 }
 
 export default function ActivityPage() {
-  const { address } = useAccount();
+  const wallet = useAccount();
+  const pocket = useActivePocket();
+  const address = pocket.mode === "local" ? pocket.address : wallet.address;
   const [tab, setTab] = useState<"transactions" | "contacts" | "vault">("transactions");
   const [rows, setRows] = useState<ActivityRecord[]>([]);
   const [links, setLinks] = useState<ActivityRecord[]>([]);
@@ -51,8 +55,15 @@ export default function ActivityPage() {
   const [contactChain, setContactChain] = useState("bsc");
   const [contactNote, setContactNote] = useState("");
   const [claimed, setClaimed] = useState<Record<string, boolean>>({});
+  const [reveal, setReveal] = useState(false);
+  const [revealed, setRevealed] = useState("");
 
-  async function settle(signature: Uint8Array, account: string, activity: ActivityRecord[], cash: ActivityRecord[]) {
+  async function settle(
+    activity: ActivityRecord[],
+    cash: ActivityRecord[],
+    write: (record: ActivityRecord) => Promise<void>,
+    writeLink: (record: ActivityRecord) => Promise<void>,
+  ) {
     const next = [...activity];
     const nextLinks = [...cash];
     for (let index = 0; index < next.length; index += 1) {
@@ -60,8 +71,8 @@ export default function ActivityPage() {
       const normalized = row.kind === "cash" ? humanActivityAmount(row.amount) : row.amount;
       let current = normalized === row.amount ? row : { ...row, amount: normalized };
       if (current !== row) {
-        await saveActivity(signature, account, current);
-        if (current.privateKey) await saveCashLink(signature, account, current);
+        await write(current);
+        if (current.privateKey) await writeLink(current);
       }
       if (current.depositAddress && OPEN_STATUS.has((current.status ?? "").toUpperCase())) {
         try {
@@ -72,8 +83,8 @@ export default function ActivityPage() {
           const { status, txHash } = readFinal(body);
           if (FINAL_STATUS.has(status.toUpperCase())) {
             current = { ...current, status, txHash: txHash ?? current.txHash, statusPayload: body };
-            await saveActivity(signature, account, current);
-            if (current.privateKey) await saveCashLink(signature, account, current);
+            await write(current);
+            if (current.privateKey) await writeLink(current);
           }
         } catch {
           // Leave the stored status when 1Click is busy.
@@ -89,7 +100,7 @@ export default function ActivityPage() {
       if (amount === link.amount) continue;
       const updated = { ...link, amount };
       nextLinks[index] = updated;
-      if (updated.privateKey) await saveCashLink(signature, account, updated);
+      if (updated.privateKey) await writeLink(updated);
     }
     setRows(next);
     setLinks(nextLinks);
@@ -113,9 +124,18 @@ export default function ActivityPage() {
   }
 
   useEffect(() => {
-    if (!address) return;
-    const account = address.toLowerCase();
+    if (!address && pocket.mode === "external") return;
     async function load() {
+      if (pocket.mode === "local") {
+        if (!pocket.local.unlocked) return;
+        const activity = listLocalActivity();
+        const cash = listLocalLinks();
+        setContacts(listLocalContacts());
+        await settle(activity, cash, saveLocalActivity, saveLocalLink);
+        return;
+      }
+      if (!address) return;
+      const account = address.toLowerCase();
       const signature = readUnlockSignature();
       if (!signature) return;
       const [activity, cash, people] = await Promise.all([
@@ -124,7 +144,12 @@ export default function ActivityPage() {
         listContacts(signature, account),
       ]);
       setContacts(people);
-      await settle(signature, account, activity, cash);
+      await settle(
+        activity,
+        cash,
+        (record) => saveActivity(signature, account, record),
+        (record) => saveCashLink(signature, account, record),
+      );
     }
     void load().catch((reason) => setError(messageFrom(reason)));
     const onRefresh = () => {
@@ -133,7 +158,7 @@ export default function ActivityPage() {
     window.addEventListener(ACTIVITY_REFRESH, onRefresh);
     return () => window.removeEventListener(ACTIVITY_REFRESH, onRefresh);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [address]);
+  }, [address, pocket.mode, pocket.local.unlocked]);
 
   function exportReceipt(record: ActivityRecord) {
     const body = {
@@ -178,7 +203,8 @@ export default function ActivityPage() {
         {tab === "transactions" ? (
           <Card title="Activity on this device">
             <p className="text-sm text-muted">History, memos, and signed 1Click payloads stay in encrypted browser storage.</p>
-            {!address ? <Notice>Connect the wallet that unlocked the pocket.</Notice> : null}
+            {!address && pocket.mode === "external" ? <Notice>Connect the wallet that unlocked the pocket.</Notice> : null}
+            {pocket.mode === "local" && !pocket.local.unlocked ? <Notice>Unlock the private pocket to see activity saved on this device.</Notice> : null}
             {rows.length === 0 ? <Notice>No local activity yet.</Notice> : null}
             <ul className="grid gap-2">
               {rows.map((row) => (
@@ -240,10 +266,17 @@ export default function ActivityPage() {
               <input className={`${inputClass} discreet`} value={contactNote} onChange={(event) => setContactNote(event.target.value)} />
             </Field>
             <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={async () => {
-              const signature = readUnlockSignature();
-              if (!address || !signature || !label || !contactAddress) return;
-              await saveContact(signature, address.toLowerCase(), { id: crypto.randomUUID(), label, address: contactAddress, chain: contactChain, note: contactNote });
-              setContacts(await listContacts(signature, address.toLowerCase()));
+              if (!label || !contactAddress) return;
+              const record = { id: crypto.randomUUID(), label, address: contactAddress, chain: contactChain, note: contactNote };
+              if (pocket.mode === "local") {
+                await saveLocalContact(record);
+                setContacts(listLocalContacts());
+              } else {
+                const signature = readUnlockSignature();
+                if (!address || !signature) return;
+                await saveContact(signature, address.toLowerCase(), record);
+                setContacts(await listContacts(signature, address.toLowerCase()));
+              }
               setLabel("");
               setContactAddress("");
               setContactNote("");
@@ -259,7 +292,30 @@ export default function ActivityPage() {
         ) : null}
         {tab === "vault" ? (
           <Card title="Encrypted vault backup">
-            <p className="text-sm text-muted">Export or import a .vpvault file. The passphrase never leaves this browser.</p>
+            <p className="text-sm text-muted">
+              {pocket.mode === "local"
+                ? "A private-pocket file opens with its passphrase only. AES-256-GCM protects the saved backup. The pocket still signs with a standard ERC-191 key."
+                : "A connected-wallet file holds history only. Import it with that wallet. The passphrase never leaves this browser."}
+            </p>
+            {pocket.mode === "local" && pocket.local.backupDirty ? <p className="text-sm text-muted">Backup outdated</p> : null}
+            {pocket.mode === "local" ? (
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={async () => {
+                  try {
+                    const file = await exportLocalVault();
+                    downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
+                  } catch (reason) {
+                    setError(messageFrom(reason));
+                  }
+                }}>
+                  Export .vpvault
+                </button>
+                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => setReveal(true)}>
+                  Show recovery key
+                </button>
+              </div>
+            ) : (
+            <>
             <Field label="Passphrase">
               <input className={inputClass} type="password" value={passphrase} onChange={(event) => setPassphrase(event.target.value)} />
             </Field>
@@ -282,7 +338,12 @@ export default function ActivityPage() {
                   const file = event.target.files?.[0];
                   if (!address || !signature || !file) return;
                   try {
-                    await importVault(signature, address.toLowerCase(), JSON.parse(await file.text()), passphrase);
+                    const parsed = JSON.parse(await file.text()) as { v?: number };
+                    if (parsed.v === 2) {
+                      setError("This file is a private pocket. Unlock it from Private pocket, not the connected-wallet backup.");
+                      return;
+                    }
+                    await importVault(signature, address.toLowerCase(), parsed as { salt: string; iv: string; cipher: string }, passphrase);
                     setRows(await listActivity(signature, address.toLowerCase()));
                   } catch (reason) {
                     setError(messageFrom(reason));
@@ -290,6 +351,19 @@ export default function ActivityPage() {
                 }} />
               </label>
             </div>
+            </>
+            )}
+            {reveal ? (
+              <div className="grid gap-2 rounded-xl border border-line p-3">
+                <p className="text-sm">Anyone who copies this key can move the pocket. It is not written into a receipt.</p>
+                {revealed ? <p className="break-all font-mono text-xs">{revealed}</p> : (
+                  <Primary onClick={() => setRevealed(peekLocalKey() ?? "")}>Show the key</Primary>
+                )}
+                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => { setReveal(false); setRevealed(""); }}>
+                  Hide
+                </button>
+              </div>
+            ) : null}
           </Card>
         ) : null}
         {error ? <Notice tone="danger">{error}</Notice> : null}

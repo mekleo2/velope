@@ -1,22 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useAccount, useSignMessage } from "wagmi";
 import { LimitOrders } from "@/components/limit-orders";
+import { useActivePocket } from "@/components/pocket-mode";
 import { QuotePreview } from "@/components/quote-preview";
 import { TokenCombobox } from "@/components/token-combobox";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { formatDisplay, formatPretty, formatUnits, parseBalances, parseTokens, parseUnits, pollStatus, quoteOf, requestBalanceRefresh, signIntent, spendableBalances, BALANCE_REFRESH, type PocketBalance } from "@/lib/client/pocket";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
-import { readUnlockSignature } from "@/lib/client/session";
-import { saveActivity } from "@/lib/client/vault";
+import { saveActiveRecord } from "@/lib/client/localPocket";
 
 import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
 
 export default function SwapPage() {
-  const { address } = useAccount();
-  const { signMessageAsync } = useSignMessage();
+  const { address, signMessageAsync, mode: signerMode } = useActivePocket();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [balances, setBalances] = useState<PocketBalance[]>([]);
   const [fromId, setFromId] = useState("");
@@ -118,9 +116,7 @@ export default function SwapPage() {
     try {
       await signIntent({ depositAddress: pending.quote.depositAddress, signer: address, signMessageAsync });
       const status = await pollStatus(pending.quote.depositAddress, pending.quote.depositMemo);
-      const signature = readUnlockSignature();
-      if (signature) {
-        await saveActivity(signature, address.toLowerCase(), {
+      await saveActiveRecord(signerMode, address.toLowerCase(), {
           id: crypto.randomUUID(),
           kind: "swap",
           createdAt: new Date().toISOString(),
@@ -133,7 +129,6 @@ export default function SwapPage() {
           signedQuote: pending,
           statusPayload: status,
         });
-      }
       setPending(null);
       requestBalanceRefresh();
       const next = trancheIndex + 1;

@@ -35,7 +35,7 @@ export async function apiPost(path: string, payload: unknown, session?: PocketSe
 }
 
 export async function ensureSession(address: string) {
-  const session = readSession();
+  const session = readSession(address);
   if (!session || session.address !== address.toLowerCase()) return null;
   if (session.accessExpiresAt - 30_000 > Date.now()) return session;
   if (session.refreshExpiresAt <= Date.now()) return null;

@@ -1,4 +1,4 @@
-const TOKEN_KEY = "velope.session";
+const TOKEN_MAP = "velope.sessions";
 const SIG_KEY = "velope.unlockSignature";
 
 export type PocketSession = {
@@ -9,23 +9,40 @@ export type PocketSession = {
   address: string;
 };
 
-export function readSession(): PocketSession | null {
-  if (typeof window === "undefined") return null;
-  const raw = sessionStorage.getItem(TOKEN_KEY);
-  if (!raw) return null;
+function readMap(): Record<string, PocketSession> {
+  if (typeof window === "undefined") return {};
+  const raw = sessionStorage.getItem(TOKEN_MAP);
+  if (!raw) return {};
   try {
-    return JSON.parse(raw) as PocketSession;
+    const parsed = JSON.parse(raw) as Record<string, PocketSession>;
+    return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
-    return null;
+    return {};
   }
 }
 
-export function writeSession(session: PocketSession) {
-  sessionStorage.setItem(TOKEN_KEY, JSON.stringify(session));
+export function readSession(address?: string): PocketSession | null {
+  if (typeof window === "undefined") return null;
+  const map = readMap();
+  if (address) return map[address.toLowerCase()] ?? null;
+  return null;
 }
 
-export function clearSession() {
-  sessionStorage.removeItem(TOKEN_KEY);
+export function writeSession(session: PocketSession) {
+  const address = session.address.toLowerCase();
+  const map = readMap();
+  map[address] = { ...session, address };
+  sessionStorage.setItem(TOKEN_MAP, JSON.stringify(map));
+}
+
+export function clearSession(address?: string) {
+  if (address) {
+    const map = readMap();
+    delete map[address.toLowerCase()];
+    sessionStorage.setItem(TOKEN_MAP, JSON.stringify(map));
+    return;
+  }
+  sessionStorage.removeItem(TOKEN_MAP);
   sessionStorage.removeItem(SIG_KEY);
 }
 

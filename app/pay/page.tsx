@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { isAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { useAccount, useSendTransaction, useSignMessage, useWriteContract } from "wagmi";
+import { useAccount, useSendTransaction, useWriteContract } from "wagmi";
 import { bsc as bscChain } from "wagmi/chains";
 import { MaskedLink } from "@/components/masked-link";
 import { CopyButton } from "@/components/feedback";
@@ -25,11 +25,13 @@ import {
   spendableBalances,
   type PocketBalance,
 } from "@/lib/client/pocket";
+import { listLocalActivity, listLocalContacts, pauseAutoLock, resumeAutoLock, saveActiveRecord } from "@/lib/client/localPocket";
 import { readUnlockSignature } from "@/lib/client/session";
 import { QuotePreview } from "@/components/quote-preview";
+import { useActivePocket } from "@/components/pocket-mode";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
 import { bnbAmountForUsd, bnbToken, decodeFragment, exactBaseUnits, hygieneCheck, parseCsv, PAYOUT_CHAINS, tokensForChain, type InvoicePayload } from "@/lib/client/suite";
-import { listActivity, listContacts, saveActivity, saveCashLink } from "@/lib/client/vault";
+import { listActivity, listContacts } from "@/lib/client/vault";
 import type { ContactRecord, QuoteEnvelope, TokenInfo } from "@/lib/types";
 
 type Row = { address: string; amount: string; memo: string; state: string };
@@ -194,8 +196,7 @@ function InvoiceScreen({ invoice }: { invoice: InvoicePayload }) {
 }
 
 function PayoutScreen() {
-  const { address } = useAccount();
-  const { signMessageAsync } = useSignMessage();
+  const { address, signMessageAsync, mode } = useActivePocket();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [balances, setBalances] = useState<PocketBalance[]>([]);
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
@@ -218,7 +219,7 @@ function PayoutScreen() {
   useEffect(() => {
     if (!address) return;
     let active = true;
-    const signature = readUnlockSignature();
+    const signature = mode === "external" ? readUnlockSignature() : null;
     ensureSession(address.toLowerCase())
       .then(async (session) => {
         if (!session) throw new Error("Unlock the pocket first.");
@@ -227,7 +228,8 @@ function PayoutScreen() {
         const nextTokens = parseTokens(tokenPayload);
         setTokens(nextTokens);
         setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
-        if (signature) setContacts(await listContacts(signature, address.toLowerCase()));
+        if (mode === "local") setContacts(listLocalContacts());
+        else if (signature) setContacts(await listContacts(signature, address.toLowerCase()));
       })
       .catch((reason) => {
         if (active) setError(messageFrom(reason));
@@ -235,7 +237,7 @@ function PayoutScreen() {
     return () => {
       active = false;
     };
-  }, [address]);
+  }, [address, mode]);
 
   const destinations = tokensForChain(tokens, chain);
   const from = balances.find((row) => row.assetId === fromId);
@@ -275,8 +277,8 @@ function PayoutScreen() {
     const account = address.toLowerCase();
     const session = await ensureSession(account);
     if (!session) throw new Error("Unlock the pocket first.");
-    const signature = readUnlockSignature();
-    const history = signature ? await listActivity(signature, account) : [];
+    const signature = mode === "external" ? readUnlockSignature() : null;
+    const history = mode === "local" ? listLocalActivity() : signature ? await listActivity(signature, account) : [];
     const quoted: Job[] = [];
     for (const job of nextJobs) quoted.push({ ...job, envelope: await quoteJob(job, account) });
     if (quoted.some((job) => !job.envelope?.quote?.depositAddress)) throw new Error("Verified quote did not include a deposit address.");
@@ -372,6 +374,7 @@ function PayoutScreen() {
     if (!address || !jobs) return;
     setBusy(true);
     setError("");
+    if (mode === "local") pauseAutoLock();
     try {
       const account = address.toLowerCase();
       let fundedLink = "";
@@ -383,30 +386,24 @@ function PayoutScreen() {
         const status = await pollStatus(depositAddress, job.envelope?.quote?.depositMemo);
         const payload = status?.statusPayload as { status?: string; swapDetails?: { destinationChainTxHashes?: Array<{ hash?: string }> } };
         const txHash = payload?.swapDetails?.destinationChainTxHashes?.find((item) => item.hash?.startsWith("0x"))?.hash;
-        const signature = readUnlockSignature();
-        if (signature) {
-          const record = {
-            id: crypto.randomUUID(),
-            kind: job.privateKey ? ("cash" as const) : ("payout" as const),
-            createdAt: new Date().toISOString(),
-            memo: job.memo,
-            amount: job.amount,
-            symbol: job.toSymbol,
-            assetId: job.destination,
-            counterparty: job.payoutTo.toLowerCase(),
-            depositAddress,
-            txHash,
-            status: payload?.status ?? "PROCESSING",
-            signedQuote: job.envelope ?? undefined,
-            statusPayload: status,
-            privateKey: job.privateKey,
-          };
-          await saveActivity(signature, account, record);
-          if (job.privateKey) {
-            await saveCashLink(signature, account, record);
-            fundedLink = `${window.location.origin}/claim#${job.privateKey}`;
-          }
-        }
+        const record = {
+          id: crypto.randomUUID(),
+          kind: job.privateKey ? ("cash" as const) : ("payout" as const),
+          createdAt: new Date().toISOString(),
+          memo: job.memo,
+          amount: job.amount,
+          symbol: job.toSymbol,
+          assetId: job.destination,
+          counterparty: job.payoutTo.toLowerCase(),
+          depositAddress,
+          txHash,
+          status: payload?.status ?? "PROCESSING",
+          signedQuote: job.envelope ?? undefined,
+          statusPayload: status,
+          privateKey: job.privateKey,
+        };
+        await saveActiveRecord(mode, account, record);
+        if (job.privateKey) fundedLink = `${window.location.origin}/claim#${job.privateKey}`;
         if (job.row >= 0) update(job.row, { state: payload?.status ?? "Submitted" });
       }
       setJobs(null);
@@ -418,6 +415,7 @@ function PayoutScreen() {
     } catch (reason) {
       setError(messageFrom(reason));
     } finally {
+      if (mode === "local") resumeAutoLock();
       setBusy(false);
     }
   }

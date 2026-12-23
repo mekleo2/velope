@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { useAccount, useSignMessage } from "wagmi";
 import { Card, Notice, Primary, Shell } from "@/components/kit";
+import { useActivePocket } from "@/components/pocket-mode";
 import { apiGet, apiPost, ApiError, ensureSession, messageFrom } from "@/lib/client/api";
 import { signAuthPayload } from "@/lib/client/erc191";
 import { rememberUnlockSignature, writeSession } from "@/lib/client/session";
@@ -23,8 +23,8 @@ function redact(value: unknown): unknown {
 const enabled = process.env.NEXT_PUBLIC_ENABLE_DEBUG === "true";
 
 export default function DebugPage() {
-  const { address } = useAccount();
-  const { signMessageAsync } = useSignMessage();
+  const pocket = useActivePocket();
+  const address = pocket.address;
   const [output, setOutput] = useState("Run a gate check.");
   const [error, setError] = useState("");
 
@@ -67,8 +67,8 @@ export default function DebugPage() {
             disabled={!address}
             onClick={() =>
               run("auth", async () => {
-                const signed = await signAuthPayload(address!, (message) => signMessageAsync({ message }));
-                rememberUnlockSignature(signed.raw);
+                const signed = await signAuthPayload(address!, (message) => pocket.signMessage(message));
+                if (pocket.mode === "external") rememberUnlockSignature(signed.raw);
                 const diag = {
                   v_raw: signed.vBefore,
                   v_normalized: signed.vAfter,
@@ -90,7 +90,7 @@ export default function DebugPage() {
                     refreshExpiresAt: Date.now() + auth.refreshExpiresIn * 1000,
                     address: address!.toLowerCase(),
                   });
-                  return { httpStatus: 200, ...diag, auth };
+                  return { httpStatus: 200, mode: pocket.mode, scheme: pocket.scheme, ...diag, auth };
                 } catch (reason) {
                   const error = reason instanceof Error ? reason : new Error("Authentication failed");
                   Object.assign(error, {

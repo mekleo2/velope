@@ -6,18 +6,25 @@ const ACTIVITY = "activity";
 const CONTACTS = "contacts";
 const LINKS = "links";
 
-function openDb() {
+const POCKET = "pocket";
+
+export function openVaultDb() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 2);
+    const request = indexedDB.open(DB_NAME, 3);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(ACTIVITY)) db.createObjectStore(ACTIVITY, { keyPath: "id" });
       if (!db.objectStoreNames.contains(CONTACTS)) db.createObjectStore(CONTACTS, { keyPath: "id" });
       if (!db.objectStoreNames.contains(LINKS)) db.createObjectStore(LINKS, { keyPath: "id" });
+      if (!db.objectStoreNames.contains(POCKET)) db.createObjectStore(POCKET, { keyPath: "id" });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+
+function openDb() {
+  return openVaultDb();
 }
 
 async function aesKey(signature: Uint8Array, address: string) {

@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useAccount, useSignMessage } from "wagmi";
 import { TokenCombobox } from "@/components/token-combobox";
 import { Field, Notice, Primary, inputClass } from "@/components/kit";
+import { useActivePocket } from "@/components/pocket-mode";
 import { ApiError, apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { formatDisplay, parseTokens, parseUnits, signIntent } from "@/lib/client/pocket";
 import type { TokenInfo } from "@/lib/types";
@@ -72,8 +72,7 @@ function ordersFrom(payload: unknown) {
 }
 
 export function LimitOrders() {
-  const { address } = useAccount();
-  const { signMessageAsync } = useSignMessage();
+  const { address, signMessageAsync } = useActivePocket();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [baseId, setBaseId] = useState("");
   const [quoteId, setQuoteId] = useState("");
