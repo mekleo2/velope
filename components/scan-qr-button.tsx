@@ -16,6 +16,7 @@ function Viewfinder() {
 
 export function ScanQrButton({ compact = false }: { compact?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [scanKey, setScanKey] = useState(0);
   return (
     <>
       <button
@@ -23,12 +24,15 @@ export function ScanQrButton({ compact = false }: { compact?: boolean }) {
         className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-line px-3 text-sm ${compact ? "min-w-11" : ""}`}
         aria-label="Scan QR"
         title="Scan QR"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setScanKey((value) => value + 1);
+          setOpen(true);
+        }}
       >
         <Viewfinder />
         {compact ? null : "Scan QR"}
       </button>
-      {open ? <QrScannerModal onClose={() => setOpen(false)} /> : null}
+      {open ? <QrScannerModal key={scanKey} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }

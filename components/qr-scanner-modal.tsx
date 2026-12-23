@@ -71,8 +71,9 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
     if (parsed.tokenSymbol) params.set("token", parsed.tokenSymbol);
     if (parsed.amount) params.set("amount", parsed.amount);
     if (parsed.chainWarning) params.set("warn", parsed.chainWarning);
+    params.set("src", parsed.source);
     const href = `/pay?${params.toString()}`;
-    window.dispatchEvent(new CustomEvent("velope-payment-request", { detail: { href } }));
+    window.dispatchEvent(new CustomEvent("velope-payment-request", { detail: { href, scan: Date.now() } }));
     onClose();
     router.push(href);
   }
@@ -138,7 +139,9 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
             type="file"
             accept="image/png,image/jpeg,image/webp"
             onChange={(event) => {
-              const file = event.target.files?.[0];
+              const input = event.currentTarget;
+              const file = input.files?.[0];
+              input.value = "";
               if (file) void onFile(file);
             }}
           />

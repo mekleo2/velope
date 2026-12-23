@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { isAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { useAccount, useSendTransaction, useWriteContract } from "wagmi";
@@ -24,11 +25,12 @@ import {
   requestBalanceRefresh,
   signIntent,
   spendableBalances,
+  BALANCE_REFRESH,
   type PocketBalance,
 } from "@/lib/client/pocket";
 import { listLocalActivity, listLocalContacts, pauseAutoLock, resumeAutoLock, saveActiveRecord } from "@/lib/client/localPocket";
 import { readUnlockSignature } from "@/lib/client/session";
-import { QuotePreview } from "@/components/quote-preview";
+import { QuotePreview, type ReviewPhase, type SentPayment } from "@/components/quote-preview";
 import { useActivePocket } from "@/components/pocket-mode";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
 import { bnbAmountForUsd, bnbToken, decodeFragment, exactBaseUnits, hygieneCheck, parseCsv, PAYOUT_CHAINS, tokensForChain, type InvoicePayload } from "@/lib/client/suite";
@@ -50,6 +52,22 @@ type Job = {
   envelope?: QuoteEnvelope | null;
   privateKey?: string;
 };
+type RequestSource = "velope" | "eip681" | "address";
+
+let suppressSearchUntil = 0;
+let leftoverSent: SentPayment | null = null;
+
+function requestLabel(source: RequestSource) {
+  if (source === "eip681") return "EIP-681 payment QR loaded";
+  if (source === "address") return "Wallet QR loaded";
+  return "Velope payment QR loaded";
+}
+
+function asSource(value: string | null | undefined): RequestSource {
+  if (value === "eip681" || value === "address" || value === "velope") return value;
+  return "velope";
+}
+
 const empty = (): Row => ({ address: "", amount: "", memo: "", state: "" });
 const erc20Transfer = [
   { type: "function", name: "transfer", stateMutability: "nonpayable", inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ name: "", type: "bool" }] },
@@ -197,6 +215,7 @@ function InvoiceScreen({ invoice }: { invoice: InvoicePayload }) {
 }
 
 function PayoutScreen() {
+  const router = useRouter();
   const { address, signMessageAsync, mode } = useActivePocket();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [balances, setBalances] = useState<PocketBalance[]>([]);
@@ -216,10 +235,21 @@ function PayoutScreen() {
   const [error, setError] = useState("");
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [hygiene, setHygiene] = useState<{ level: "ok" | "warn"; text: string } | null>(null);
+  const [reviewPhase, setReviewPhase] = useState<ReviewPhase>(leftoverSent ? "sent" : "review");
+  const [sentPayment, setSentPayment] = useState<SentPayment | null>(leftoverSent);
   const [requestLoaded, setRequestLoaded] = useState(false);
+  const [requestSource, setRequestSource] = useState<RequestSource>("velope");
   const [requestWarning, setRequestWarning] = useState("");
   const appliedRequest = useRef("");
   const pendingSearch = useRef<string | null>(null);
+
+  const syncBalances = useCallback((next: PocketBalance[]) => {
+    setBalances(next);
+    setFromId((current) => {
+      if (!current || next.some((row) => row.assetId === current)) return current;
+      return next.length === 1 ? next[0].assetId : "";
+    });
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -244,7 +274,7 @@ function PayoutScreen() {
         if (!active) return;
         const nextTokens = parseTokens(tokenPayload);
         setTokens(nextTokens);
-        setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
+        syncBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
         if (mode === "local") setContacts(listLocalContacts());
         else if (signature) setContacts(await listContacts(signature, address.toLowerCase()));
       })
@@ -254,11 +284,49 @@ function PayoutScreen() {
     return () => {
       active = false;
     };
-  }, [address, mode]);
+  }, [address, mode, syncBalances]);
 
   useEffect(() => {
-    function apply(explicit?: string) {
-      const source = explicit ?? pendingSearch.current ?? window.location.search;
+    if (!address) return;
+    const account = address;
+    let active = true;
+    function onRefresh() {
+      ensureSession(account.toLowerCase())
+        .then(async (session) => {
+          if (!session || !active) return;
+          const [tokenPayload, balancePayload] = await Promise.all([apiGet("/api/tokens"), apiGet("/api/balances", session)]);
+          if (!active) return;
+          const nextTokens = parseTokens(tokenPayload);
+          setTokens(nextTokens);
+          syncBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
+        })
+        .catch(() => undefined);
+    }
+    window.addEventListener(BALANCE_REFRESH, onRefresh);
+    return () => {
+      active = false;
+      window.removeEventListener(BALANCE_REFRESH, onRefresh);
+    };
+  }, [address, syncBalances]);
+
+  useEffect(() => {
+    if (reviewPhase !== "sent") return;
+    const timer = window.setTimeout(() => {
+      leftoverSent = null;
+      setSentPayment(null);
+      setJobs(null);
+      setReviewPhase("review");
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [reviewPhase]);
+
+  useEffect(() => {
+    function apply(explicit?: string, force = false) {
+      const stored = pendingSearch.current;
+      const source = explicit ?? stored ?? window.location.search;
+      const usingLocation = !force && !explicit && !stored;
+      if (usingLocation && Date.now() < suppressSearchUntil) return;
+      if (force) suppressSearchUntil = 0;
       const query = source.includes("?") ? source.slice(source.indexOf("?") + 1) : source.replace(/^\?/, "");
       const params = new URLSearchParams(query);
       const to = params.get("to")?.trim() ?? "";
@@ -268,7 +336,7 @@ function PayoutScreen() {
       const warn = params.get("warn")?.trim() ?? "";
       if (amount && (!/^\d+(\.\d+)?$/.test(amount) || !(Number(amount) > 0))) return;
       if (tokenName && !tokens.length) {
-        pendingSearch.current = `?${query}`;
+        pendingSearch.current = explicit ?? `?${query}`;
         return;
       }
       const match = tokenName
@@ -276,7 +344,7 @@ function PayoutScreen() {
         : null;
       if (tokenName && !match) return;
       const signature = `${to}|${match?.symbol ?? ""}|${amount}|${warn}`;
-      if (appliedRequest.current === signature) return;
+      if (!force && appliedRequest.current === signature) return;
       appliedRequest.current = signature;
       pendingSearch.current = null;
       setRows((current) => {
@@ -289,12 +357,13 @@ function PayoutScreen() {
       }
       if (amount) setExact(true);
       setRequestWarning(warn);
+      setRequestSource(asSource(params.get("src")));
       setRequestLoaded(true);
     }
     apply();
     const onRequest = (event: Event) => {
-      const href = (event as CustomEvent<{ href?: string }>).detail?.href;
-      if (href) apply(href);
+      const detail = (event as CustomEvent<{ href?: string; scan?: number }>).detail;
+      if (detail?.href) apply(detail.href, Boolean(detail.scan));
     };
     window.addEventListener("velope-payment-request", onRequest);
     return () => window.removeEventListener("velope-payment-request", onRequest);
@@ -345,6 +414,9 @@ function PayoutScreen() {
     if (quoted.some((job) => !job.envelope?.quote?.depositAddress)) throw new Error("Verified quote did not include a deposit address.");
     const sample = nextJobs[0];
     setHygiene(sample ? hygieneCheck(history, rows[0]?.amount || cashAmount, sample.fromSymbol) : null);
+    setReviewPhase("review");
+    setSentPayment(null);
+    leftoverSent = null;
     setJobs(quoted);
   }
 
@@ -431,8 +503,55 @@ function PayoutScreen() {
     }
   }
 
+  function closeSent() {
+    leftoverSent = null;
+    setSentPayment(null);
+    setJobs(null);
+    setReviewPhase("review");
+  }
+
+  function clearRequest() {
+    suppressSearchUntil = Date.now() + 1500;
+    appliedRequest.current = "";
+    pendingSearch.current = null;
+    setRequestLoaded(false);
+    setRequestWarning("");
+    setRequestSource("velope");
+    setExact(false);
+    setDestId("");
+    setRows((current) => current.map((row, index) => (index === 0 ? { ...row, address: "", amount: "" } : row)));
+    router.replace("/pay", { scroll: false });
+  }
+
+  function resetPayoutForm() {
+    suppressSearchUntil = Date.now() + 1500;
+    appliedRequest.current = "";
+    pendingSearch.current = null;
+    setRequestLoaded(false);
+    setRequestWarning("");
+    setRequestSource("velope");
+    setRows([empty()]);
+    setDestId("");
+    setChain("bsc");
+    setExact(false);
+    setGasUsd(0);
+    setSplitOn(false);
+    setWeights(defaultWeights(3));
+    setCsv("");
+    setCashAmount("");
+    router.replace("/pay", { scroll: false });
+  }
+
   async function confirm() {
     if (!address || !jobs) return;
+    const visible = jobs.filter((job) => job.row >= 0);
+    const primary = visible[0] ?? jobs[0];
+    const typed = primary?.memo === "Private cash link"
+      ? cashAmount.trim()
+      : (primary && primary.row >= 0 ? rows[primary.row]?.amount.trim() : "") || "";
+    const token = primary ? (primary.swapType === "EXACT_OUTPUT" ? primary.toSymbol : primary.fromSymbol) : "";
+    const summary: SentPayment = { amount: typed, token, recipient: primary?.payoutTo ?? "" };
+    setReviewPhase("signing");
     setBusy(true);
     setError("");
     if (mode === "local") pauseAutoLock();
@@ -465,15 +584,16 @@ function PayoutScreen() {
         };
         await saveActiveRecord(mode, account, record);
         if (job.privateKey) fundedLink = `${window.location.origin}/claim#${job.privateKey}`;
-        if (job.row >= 0) update(job.row, { state: payload?.status ?? "Submitted" });
       }
-      setJobs(null);
-      setRows([empty()]);
-      setCashAmount("");
       if (fundedLink) setClaimUrl(fundedLink);
       sessionStorage.removeItem("velope.freshKey");
+      leftoverSent = summary;
+      setSentPayment(summary);
+      resetPayoutForm();
+      setReviewPhase("sent");
       requestBalanceRefresh();
     } catch (reason) {
+      setReviewPhase("review");
       setError(messageFrom(reason));
     } finally {
       if (mode === "local") resumeAutoLock();
@@ -541,7 +661,14 @@ function PayoutScreen() {
             </select>
           </Field>
         ) : null}
-        {requestLoaded ? <p className="w-fit rounded-full border border-ok/40 px-3 py-2 text-sm text-ok">Payment request loaded</p> : null}
+        {requestLoaded ? (
+          <p className="inline-flex min-h-11 w-fit items-center gap-1 rounded-full border border-ok/40 py-1 pl-3 pr-1 text-sm text-ok">
+            {requestLabel(requestSource)}
+            <button type="button" className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-full text-base leading-none" aria-label="Clear payment request" onClick={clearRequest}>
+              ×
+            </button>
+          </p>
+        ) : null}
         {requestWarning ? <Notice>{requestWarning}</Notice> : null}
         {rows.map((row, index) => (
           <div key={index} className="grid gap-2 rounded-xl border border-line p-3">
@@ -635,18 +762,25 @@ function PayoutScreen() {
         </Card>
         {error ? <Notice tone="danger">{error}</Notice> : null}
       </Card>
-      {jobs ? (
+      {jobs || sentPayment ? (
         <QuotePreview
-          fromSymbol={jobs[0]?.fromSymbol ?? ""}
-          toSymbol={jobs[0]?.toSymbol ?? ""}
-          fromDecimals={tokens.find((token) => token.assetId === jobs[0]?.origin)?.decimals ?? from?.decimals}
-          toDecimals={tokens.find((token) => token.assetId === jobs[0]?.destination)?.decimals ?? dest?.decimals}
-          exactOutput={jobs[0]?.swapType === "EXACT_OUTPUT"}
-          quote={jobs[0]?.envelope ?? null}
+          fromSymbol={jobs?.[0]?.fromSymbol ?? ""}
+          toSymbol={jobs?.[0]?.toSymbol ?? ""}
+          fromDecimals={tokens.find((token) => token.assetId === jobs?.[0]?.origin)?.decimals ?? from?.decimals}
+          toDecimals={tokens.find((token) => token.assetId === jobs?.[0]?.destination)?.decimals ?? dest?.decimals}
+          exactOutput={jobs?.[0]?.swapType === "EXACT_OUTPUT"}
+          quote={jobs?.[0]?.envelope ?? null}
           hygiene={hygiene ?? undefined}
-          busy={busy}
-          onCancel={() => setJobs(null)}
+          busy={busy || reviewPhase === "signing"}
+          phase={sentPayment ? "sent" : reviewPhase}
+          sent={sentPayment}
+          error={reviewPhase === "review" ? error : ""}
+          onCancel={() => {
+            setJobs(null);
+            setReviewPhase("review");
+          }}
           onConfirm={confirm}
+          onDone={closeSent}
         />
       ) : null}
     </Shell>

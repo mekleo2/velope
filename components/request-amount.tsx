@@ -72,6 +72,7 @@ export function RequestAmount({
       </div>
       {valid ? (
         <div className="flex flex-wrap items-center justify-center gap-2">
+          <p className="text-sm">Velope payment QR</p>
           <p className="discreet text-sm">Requesting {amount.trim()} {symbol} · BSC</p>
           <button
             type="button"

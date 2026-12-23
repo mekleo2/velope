@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Primary } from "@/components/kit";
 import { formatPretty, formatUnits } from "@/lib/client/pocket";
 import { feeSummary } from "@/lib/client/suite";
@@ -16,6 +17,29 @@ function humanAtomic(value: string | undefined, decimals?: number) {
   return formatPretty(formatUnits(value, decimals));
 }
 
+export type ReviewPhase = "review" | "signing" | "sent";
+
+export type SentPayment = {
+  amount: string;
+  token: string;
+  recipient: string;
+};
+
+function shortRecipient(address: string) {
+  const value = address.trim();
+  if (!/^0x[a-fA-F0-9]{40}$/.test(value)) return value;
+  return `${value.slice(0, 6)}…${value.slice(-4)}`;
+}
+
+function Check() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-8 w-8" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8 12.5 11 15.5 16.5 9" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function QuotePreview({
   fromSymbol,
   toSymbol,
@@ -27,6 +51,11 @@ export function QuotePreview({
   onCancel,
   onConfirm,
   busy,
+  phase = "review",
+  sent,
+  receiptHref = "/activity",
+  onDone,
+  error,
 }: {
   fromSymbol: string;
   toSymbol: string;
@@ -38,16 +67,49 @@ export function QuotePreview({
   onCancel: () => void;
   onConfirm: () => void;
   busy: boolean;
+  phase?: ReviewPhase;
+  sent?: SentPayment | null;
+  receiptHref?: string;
+  onDone?: () => void;
+  error?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const signing = phase === "signing";
+  const dismiss = phase === "sent" ? onDone : signing ? undefined : onCancel;
+
+  if (phase === "sent") {
+    const amount = sent?.amount?.trim() ?? "";
+    const token = sent?.token?.trim() ?? "";
+    const recipient = sent?.recipient ? shortRecipient(sent.recipient) : "";
+    const summary = [amount, token].filter(Boolean).join(" ");
+    const line = summary && recipient ? `${summary} -> ${recipient}` : summary || recipient;
+    return (
+      <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" onClick={() => onDone?.()}>
+        <div className="w-full max-w-lg rounded-card border border-line bg-surface p-4 text-center" role="dialog" aria-modal="true" aria-label="Payment sent" onClick={(event) => event.stopPropagation()}>
+          <div className="mx-auto flex h-14 w-14 items-center justify-center text-ok">
+            <Check />
+          </div>
+          <h2 className="display mt-2 text-2xl">Payment sent</h2>
+          {line ? <p className="discreet mt-2 text-sm">{line}</p> : null}
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Link href={receiptHref} className="inline-flex min-h-11 items-center rounded-full border border-line px-4 text-sm" onClick={() => onDone?.()}>
+              View receipt
+            </Link>
+            <Primary type="button" onClick={() => onDone?.()}>Done</Primary>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const maxSpend = exactOutput ? humanAtomic(quote?.quote?.maxAmountIn, fromDecimals) : "";
   const spend = maxSpend || humanFormatted(quote?.quote?.amountInFormatted) || humanAtomic(quote?.quote?.amountIn, fromDecimals);
   const estimated = humanFormatted(quote?.quote?.amountOutFormatted) || humanAtomic(quote?.quote?.amountOut, toDecimals);
   const minimum = humanAtomic(quote?.quote?.minAmountOut, toDecimals);
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" onClick={onCancel}>
-      <div className="w-full max-w-lg rounded-card border border-line bg-surface p-4" onClick={(event) => event.stopPropagation()}>
-        <h2 className="display text-2xl">Review before signing</h2>
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" onClick={() => dismiss?.()}>
+      <div className="w-full max-w-lg rounded-card border border-line bg-surface p-4" role="dialog" aria-modal="true" aria-label={signing ? "Signing and sending" : "Review before signing"} onClick={(event) => event.stopPropagation()}>
+        <h2 className="display text-2xl">{signing ? "Signing & sending…" : "Review before signing"}</h2>
         <dl className="mt-3 grid gap-2 text-sm">
           <div className="flex justify-between gap-3">
             <dt className="text-muted">You spend</dt>
@@ -73,25 +135,31 @@ export function QuotePreview({
           </div>
         </dl>
         {hygiene ? <p className={`mt-2 text-sm ${hygiene.level === "warn" ? "text-accent" : "text-ok"}`}>{hygiene.text}</p> : null}
-        <button type="button" className="mt-3 flex items-center gap-2 text-sm text-accent" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
-          <span className={`inline-block transition ${open ? "rotate-90" : ""}`}>▸</span>
-          Trust and compliance
-        </button>
-        {open ? (
-          <p className="mt-2 text-sm text-muted">
-            Confidential balances run in a permissioned validator and TEE model. Ingress can be screened before it
-            enters the pocket. A payout on BSC is public. Velope does not claim the public chain is hidden, and a
-            receipt is exported only when you choose.
-          </p>
-        ) : null}
-        <div className="mt-3 flex gap-2">
-          <button type="button" className="min-h-11 rounded-full border border-line px-4" onClick={onCancel}>
-            Cancel
-          </button>
-          <Primary disabled={busy} onClick={onConfirm}>
-            Sign
-          </Primary>
-        </div>
+        {signing ? <p className="mt-3 text-sm text-muted">Waiting for the signature. This window stays open.</p> : null}
+        {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
+        {signing ? null : (
+          <>
+            <button type="button" className="mt-3 flex items-center gap-2 text-sm text-accent" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
+              <span className={`inline-block transition ${open ? "rotate-90" : ""}`}>▸</span>
+              Trust and compliance
+            </button>
+            {open ? (
+              <p className="mt-2 text-sm text-muted">
+                Confidential balances run in a permissioned validator and TEE model. Ingress can be screened before it
+                enters the pocket. A payout on BSC is public. Velope does not claim the public chain is hidden, and a
+                receipt is exported only when you choose.
+              </p>
+            ) : null}
+            <div className="mt-3 flex gap-2">
+              <button type="button" className="min-h-11 rounded-full border border-line px-4" onClick={onCancel}>
+                Cancel
+              </button>
+              <Primary disabled={busy} onClick={onConfirm}>
+                Sign
+              </Primary>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
