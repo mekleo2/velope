@@ -1,4 +1,4 @@
-import { jsonError, oneClick } from "@/lib/server/oneclick";
+import { bearerFrom, jsonError, oneClick } from "@/lib/server/oneclick";
 import { stripDepositSecrets, verifyQuoteSignature } from "@/lib/server/verify-quote";
 
 export async function GET(request: Request) {
@@ -8,7 +8,7 @@ export async function GET(request: Request) {
     const depositMemo = new URL(request.url).searchParams.get("depositMemo");
     const query = new URLSearchParams({ depositAddress });
     if (depositMemo) query.set("depositMemo", depositMemo);
-    const payload = await oneClick(`/v0/status?${query.toString()}`);
+    const payload = await oneClick(`/v0/status?${query.toString()}`, { bearer: bearerFrom(request) });
     const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
     const quote = record?.quoteResponse;
     const quoteRecord = quote && typeof quote === "object" ? (quote as Record<string, unknown>) : null;

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useAccount, useDisconnect, useSendTransaction, useSignMessage, useSwitchChain, useWriteContract } from "wagmi";
 import { bsc } from "wagmi/chains";
 import { Card, Field, Notice, Primary, inputClass } from "@/components/kit";
-import { ApiError, apiGet, apiPost, messageFrom } from "@/lib/client/api";
+import { ApiError, apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { normalizeErc191Signature, signAuthPayload } from "@/lib/client/erc191";
 import { formatWalletError } from "@/lib/client/wallet-error";
 import {
@@ -16,12 +16,14 @@ import {
   requestBalanceRefresh,
   spendableBalances,
   ACTIVITY_REFRESH,
+  BALANCE_REFRESH,
   isNativeToken,
   type PocketBalance,
 } from "@/lib/client/pocket";
 import { saveActiveRecord } from "@/lib/client/localPocket";
 import { bscPublicClient, maxBnbValue, readWalletHoldings, type TopUpAsset, type WalletHolding } from "@/lib/client/topup";
 import { ensureWalletSession, readWalletSession, retainWalletSession, writeWalletSession } from "@/lib/client/walletSession";
+import type { PocketSession } from "@/lib/client/session";
 import type { TokenInfo } from "@/lib/types";
 
 const erc20Transfer = [
@@ -77,6 +79,7 @@ export function TopUpCard({
   const [error, setError] = useState("");
   const [txHash, setTxHash] = useState("");
   const [privateDone, setPrivateDone] = useState(false);
+  const [pendingNote, setPendingNote] = useState("");
 
   useEffect(() => {
     if (!wallet) {
@@ -91,10 +94,13 @@ export function TopUpCard({
       .catch(() => {
         if (active) setHoldings([]);
       });
+    if (readWalletSession(wallet)) void loadPrivateBalances();
     return () => {
       active = false;
     };
-  }, [wallet, tokens]);
+    // Reloads when the wallet, token, or source tab changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wallet, tokens, source, symbol]);
 
   useEffect(() => {
     retainWalletSession(wallet ?? null);
@@ -102,6 +108,17 @@ export function TopUpCard({
     setPrivateDone(false);
     if (!wallet) setPrivateBalances([]);
   }, [wallet]);
+
+  useEffect(() => {
+    function onRefresh() {
+      if (!wallet) return;
+      void readWalletHoldings(wallet, tokens).then(setHoldings).catch(() => undefined);
+      if (readWalletSession(wallet)) void loadPrivateBalances();
+    }
+    window.addEventListener(BALANCE_REFRESH, onRefresh);
+    return () => window.removeEventListener(BALANCE_REFRESH, onRefresh);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wallet, tokens]);
 
   const holding = holdings.find((row) => row.symbol === symbol);
   const token = holding?.token;
@@ -123,6 +140,12 @@ export function TopUpCard({
     );
     setPrivateBalances(rows);
     setPrivateAsset((current) => (rows.some((row) => row.assetId === current) ? current : rows[0]?.assetId ?? ""));
+  }
+
+  async function rawFor(session: PocketSession, assetId: string) {
+    const payload = await apiGet("/api/balances", session);
+    const row = parseBalances(payload, tokens).find((item) => item.assetId === assetId);
+    return row ? BigInt(row.raw) : 0n;
   }
 
   useEffect(() => {
@@ -168,6 +191,7 @@ export function TopUpCard({
     setBusy(true);
     setError("");
     setPrivateDone(false);
+    setPendingNote("");
     try {
       const session = await ensureWalletSession(wallet);
       if (!session) throw new Error("Sign in with the main wallet again.");
@@ -217,6 +241,9 @@ export function TopUpCard({
       const payload = generated.intent.payload;
       const signatureHex = await signMessageAsync({ message: payload });
       const normalized = normalizeErc191Signature(signatureHex);
+      const pocketSession = await ensureSession(pocketAddress.toLowerCase());
+      const pocketBefore = pocketSession ? await rawFor(pocketSession, privateRow.assetId) : 0n;
+      const walletBefore = await rawFor(session, privateRow.assetId);
       try {
         await apiPost("/api/intent/submit", {
           signedData: { standard: "erc191", payload, signature: normalized.signature },
@@ -225,21 +252,46 @@ export function TopUpCard({
         throw new Error(stepError("submit-intent", reason));
       }
       const memo = envelope?.quote?.depositMemo;
-      try {
-        for (let attempt = 0; attempt < 3; attempt += 1) {
+      let settled = false;
+      const deadline = Date.now() + 12000;
+      while (Date.now() < deadline) {
+        let name = "";
+        try {
           const query = new URLSearchParams({ depositAddress: intentDeposit });
           if (memo) query.set("depositMemo", memo);
-          const status = (await apiGet(`/api/status?${query.toString()}`)) as { status?: string; statusPayload?: { status?: string } };
-          const name = status.statusPayload?.status || status.status || "";
-          if (["SUCCESS", "FAILED", "REFUNDED"].includes(name)) break;
-          await new Promise((resolve) => setTimeout(resolve, 2000));
+          const status = (await apiGet(`/api/status?${query.toString()}`, session)) as {
+            status?: string;
+            statusPayload?: { status?: string };
+          };
+          name = status.statusPayload?.status || status.status || "";
+        } catch (reason) {
+          const missing = reason instanceof ApiError && (reason.status === 404 || /not found/i.test(messageFrom(reason)));
+          if (!missing) throw new Error(stepError("status", reason));
         }
-      } catch (reason) {
-        throw new Error(stepError("status", reason));
+        if (name === "SUCCESS") {
+          settled = true;
+          break;
+        }
+        if (name === "FAILED" || name === "REFUNDED") throw new Error(`[status] The transfer was ${name.toLowerCase()}.`);
+        const walletNow = await rawFor(session, privateRow.assetId).catch(() => walletBefore);
+        const pocketNow = pocketSession ? await rawFor(pocketSession, privateRow.assetId).catch(() => pocketBefore) : pocketBefore;
+        if (walletNow < walletBefore || pocketNow > pocketBefore) {
+          settled = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1500));
       }
       await loadPrivateBalances();
+      const fresh = await readWalletHoldings(wallet, tokens).catch(() => null);
+      if (fresh) setHoldings(fresh);
       requestBalanceRefresh();
-      setPrivateDone(true);
+      if (settled) {
+        setAmount("");
+        setPendingNote("");
+        setPrivateDone(true);
+      } else {
+        setPendingNote("Transfer submitted — balances will update automatically in a moment");
+      }
     } catch (reason) {
       setError(reason instanceof Error && reason.message.startsWith("[") ? reason.message : formatWalletError(reason));
     } finally {
@@ -308,6 +360,8 @@ export function TopUpCard({
       });
       requestBalanceRefresh();
       window.dispatchEvent(new Event(ACTIVITY_REFRESH));
+      const fresh = await readWalletHoldings(wallet, tokens).catch(() => null);
+      if (fresh) setHoldings(fresh);
     } catch (reason) {
       setError(formatWalletError(reason));
     } finally {
@@ -384,7 +438,8 @@ export function TopUpCard({
                 {busy ? "Transferring…" : "Transfer privately"}
               </Primary>
               {privateDone ? <p className="text-sm text-ok">Transferred privately (0 BSC gas)</p> : null}
-              <button type="button" className="min-h-11 rounded-full bg-accent px-4 text-sm font-semibold text-accent-ink" onClick={() => disconnect()}>
+              {pendingNote ? <Notice>{pendingNote}</Notice> : null}
+              <button type="button" className="min-h-11 w-fit rounded-full border border-line px-3 text-sm" onClick={() => disconnect()}>
                 Disconnect main wallet
               </button>
             </>

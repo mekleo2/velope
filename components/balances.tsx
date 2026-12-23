@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAccount } from "wagmi";
 import { Notice } from "@/components/kit";
 import { RefreshButton } from "@/components/feedback";
@@ -14,8 +14,10 @@ export function PocketBalances() {
   const address = pocket.address ?? (pocket.mode === "external" ? wallet : undefined);
   const [lines, setLines] = useState<string[]>([]);
   const [error, setError] = useState("");
+  const [updatedAt, setUpdatedAt] = useState(0);
+  const inflight = useRef(false);
 
-  async function load() {
+  async function load(quiet = false) {
     if (!pocket.local.ready && pocket.mode === "local") return;
     if (pocket.sessionStatus === "opening") {
       setLines(["Opening the pocket session…"]);
@@ -35,7 +37,9 @@ export function PocketBalances() {
       }
       throw new Error(pocket.mode === "local" ? "Unlock the private pocket first." : "Connect a wallet first.");
     }
-    setError("");
+    if (!quiet) setError("");
+    if (quiet && inflight.current) return;
+    inflight.current = true;
     try {
       const session = await ensureSession(address.toLowerCase());
       if (!session) throw new Error("Unlock the pocket first.");
@@ -49,11 +53,16 @@ export function PocketBalances() {
           ? balances.map((row) => `${formatDisplay(row.raw, row.decimals)} ${row.symbol}`)
           : ["No confidential balance yet."],
       );
+      setError("");
+      setUpdatedAt(Date.now());
     } catch (reason) {
+      if (quiet) return;
       setLines([]);
       const message = messageFrom(reason);
       setError(message);
       throw new Error(message);
+    } finally {
+      inflight.current = false;
     }
   }
 
@@ -76,11 +85,40 @@ export function PocketBalances() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address, pocket.sessionStatus, pocket.local.ready, pocket.local.saved, pocket.local.unlocked, isConnected, pocket.mode]);
 
+  useEffect(() => {
+    const ready = Boolean(address) && pocket.sessionStatus !== "opening" && !(pocket.mode === "local" && pocket.sessionStatus === "failed");
+    if (!ready) return;
+    let timer = 0;
+    function arm() {
+      window.clearInterval(timer);
+      if (document.hidden) return;
+      timer = window.setInterval(() => {
+        if (!document.hidden) void load(true);
+      }, 15000);
+    }
+    function onVisible() {
+      if (document.hidden) {
+        window.clearInterval(timer);
+        return;
+      }
+      void load(true);
+      arm();
+    }
+    arm();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address, pocket.sessionStatus, pocket.mode]);
+
   return (
     <div className="rounded-card border border-line bg-surface-2 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="display text-xl">Pocket balances</h2>
         <RefreshButton
+          updatedAt={updatedAt}
           onRefresh={async () => {
             await load();
             window.dispatchEvent(new Event(ACTIVITY_REFRESH));

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export async function copyText(value: string) {
   try {
@@ -52,10 +52,14 @@ export function RefreshIcon({ spinning }: { spinning: boolean }) {
   );
 }
 
-export function RefreshButton({ onRefresh }: { onRefresh: () => Promise<void> }) {
+export function RefreshButton({ onRefresh, updatedAt = 0 }: { onRefresh: () => Promise<void>; updatedAt?: number }) {
   const [phase, setPhase] = useState<"idle" | "busy" | "done">("idle");
   const [error, setError] = useState("");
   const [stamp, setStamp] = useState("");
+
+  useEffect(() => {
+    if (updatedAt > 0) setStamp(new Date(updatedAt).toLocaleTimeString());
+  }, [updatedAt]);
 
   async function run() {
     if (phase === "busy") return;
