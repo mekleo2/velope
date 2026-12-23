@@ -5,6 +5,7 @@ import { useAccount, useSendTransaction, useWriteContract } from "wagmi";
 import { bsc as bscChain } from "wagmi/chains";
 import { CopyButton, RefreshButton } from "@/components/feedback";
 import { LocalBackupNote, useActivePocket } from "@/components/pocket-mode";
+import { RequestAmount } from "@/components/request-amount";
 import { QrFrame } from "@/components/qr-frame";
 import { TokenCombobox } from "@/components/token-combobox";
 import { TopUpCard } from "@/components/top-up";
@@ -51,6 +52,7 @@ export default function ReceivePage() {
   const [amount, setAmount] = useState("");
   const [tab, setTab] = useState<"receive" | "shield" | "topup">("receive");
   const [qr, setQr] = useState("");
+  const [requestEncode, setRequestEncode] = useState<string | null>(null);
   const [invoiceToken, setInvoiceToken] = useState("");
   const [invoiceAmount, setInvoiceAmount] = useState("");
   const [invoiceMemo, setInvoiceMemo] = useState("");
@@ -249,10 +251,11 @@ export default function ReceivePage() {
   ).slice().sort((left, right) => chainRank(left.blockchain) - chainRank(right.blockchain) || left.blockchain.localeCompare(right.blockchain));
 
   useEffect(() => {
-    if (!shared?.address) return;
+    const value = requestEncode || shared?.address;
+    if (!value) return;
     let active = true;
     import("qrcode")
-      .then((QR) => QR.toString(shared.address, { type: "svg", margin: 1, width: 180 }))
+      .then((QR) => QR.toString(value, { type: "svg", margin: 1, width: 180 }))
       .then((svg) => {
         if (active) setQr(svg);
       })
@@ -260,7 +263,7 @@ export default function ReceivePage() {
     return () => {
       active = false;
     };
-  }, [shared?.address]);
+  }, [shared?.address, requestEncode]);
 
   async function createInvoice() {
     if (!shared) {
@@ -362,6 +365,12 @@ export default function ReceivePage() {
               <Notice>No chain badges yet. If BSC is absent after loading, use Self-shield.</Notice>
             </>
           )}
+          {bscReceive?.address ? (
+            <RequestAmount
+              address={bscReceive.address}
+              onEncode={(payload) => setRequestEncode(payload)}
+            />
+          ) : null}
           {badges.length > 0 ? (
             <details className="rounded-xl border border-line p-3">
               <summary className="cursor-pointer text-sm">All supported networks ({badges.length})</summary>

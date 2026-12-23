@@ -7,6 +7,7 @@ import { useAccount, useConfig, useConnect, useDisconnect, useSwitchChain } from
 import { injected } from "wagmi/connectors";
 import type { Connector } from "wagmi";
 import { PocketBalances } from "@/components/balances";
+import { ScanQrButton } from "@/components/scan-qr-button";
 import { useDiscreet } from "@/components/discreet";
 import { PocketControls } from "@/components/pocket-mode";
 
@@ -32,6 +33,7 @@ export function Shell({ children, audience = "app" }: { children: React.ReactNod
             Velope
           </Link>
           <div className="flex items-center gap-3">
+            <ScanQrButton />
             <Link href="/" className="text-sm text-muted">
               Open the app
             </Link>
@@ -52,6 +54,7 @@ export function Shell({ children, audience = "app" }: { children: React.ReactNod
           <p className="mt-1 text-sm text-muted">Private pocket for BNB Smart Chain · Chain ID 56</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <ScanQrButton />
           <DiscreetToggle />
           <WalletButton />
         </div>

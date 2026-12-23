@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { useAccount, useSendTransaction, useWriteContract } from "wagmi";
 import { bsc as bscChain } from "wagmi/chains";
+import { ScanQrButton } from "@/components/scan-qr-button";
 import { MaskedLink } from "@/components/masked-link";
 import { CopyButton } from "@/components/feedback";
 import { QrFrame } from "@/components/qr-frame";
@@ -215,6 +216,22 @@ function PayoutScreen() {
   const [error, setError] = useState("");
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [hygiene, setHygiene] = useState<{ level: "ok" | "warn"; text: string } | null>(null);
+  const [requestLoaded, setRequestLoaded] = useState(false);
+  const [requestWarning, setRequestWarning] = useState("");
+  const appliedRequest = useRef("");
+  const pendingSearch = useRef<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    apiGet("/api/tokens")
+      .then((payload) => {
+        if (active) setTokens(parseTokens(payload));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!address) return;
@@ -238,6 +255,50 @@ function PayoutScreen() {
       active = false;
     };
   }, [address, mode]);
+
+  useEffect(() => {
+    function apply(explicit?: string) {
+      const source = explicit ?? pendingSearch.current ?? window.location.search;
+      const query = source.includes("?") ? source.slice(source.indexOf("?") + 1) : source.replace(/^\?/, "");
+      const params = new URLSearchParams(query);
+      const to = params.get("to")?.trim() ?? "";
+      if (!/^0x[a-fA-F0-9]{40}$/.test(to)) return;
+      const tokenName = params.get("token")?.trim() ?? "";
+      const amount = params.get("amount")?.trim() ?? "";
+      const warn = params.get("warn")?.trim() ?? "";
+      if (amount && (!/^\d+(\.\d+)?$/.test(amount) || !(Number(amount) > 0))) return;
+      if (tokenName && !tokens.length) {
+        pendingSearch.current = `?${query}`;
+        return;
+      }
+      const match = tokenName
+        ? tokens.find((token) => token.symbol.toUpperCase() === tokenName.toUpperCase() && token.blockchain.toLowerCase() === "bsc" && !/deprecated/i.test(token.assetId))
+        : null;
+      if (tokenName && !match) return;
+      const signature = `${to}|${match?.symbol ?? ""}|${amount}|${warn}`;
+      if (appliedRequest.current === signature) return;
+      appliedRequest.current = signature;
+      pendingSearch.current = null;
+      setRows((current) => {
+        const first = current[0] ?? empty();
+        return [{ ...first, address: to, amount: amount || first.amount }, ...current.slice(1)];
+      });
+      if (match) {
+        setDestId(match.assetId);
+        setChain("bsc");
+      }
+      if (amount) setExact(true);
+      setRequestWarning(warn);
+      setRequestLoaded(true);
+    }
+    apply();
+    const onRequest = (event: Event) => {
+      const href = (event as CustomEvent<{ href?: string }>).detail?.href;
+      if (href) apply(href);
+    };
+    window.addEventListener("velope-payment-request", onRequest);
+    return () => window.removeEventListener("velope-payment-request", onRequest);
+  }, [tokens]);
 
   const destinations = tokensForChain(tokens, chain);
   const from = balances.find((row) => row.assetId === fromId);
@@ -480,10 +541,15 @@ function PayoutScreen() {
             </select>
           </Field>
         ) : null}
+        {requestLoaded ? <p className="w-fit rounded-full border border-ok/40 px-3 py-2 text-sm text-ok">Payment request loaded</p> : null}
+        {requestWarning ? <Notice>{requestWarning}</Notice> : null}
         {rows.map((row, index) => (
           <div key={index} className="grid gap-2 rounded-xl border border-line p-3">
             <Field label={`Recipient ${index + 1}`}>
-              <input className={inputClass} value={row.address} onChange={(event) => update(index, { address: event.target.value })} placeholder="0x…" />
+              <div className="flex gap-2">
+                <input className={inputClass} value={row.address} onChange={(event) => update(index, { address: event.target.value })} placeholder="0x…" />
+                {index === 0 ? <ScanQrButton compact /> : null}
+              </div>
             </Field>
             <Field label="Amount">
               <div className="flex gap-2">
