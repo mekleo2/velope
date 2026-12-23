@@ -127,6 +127,7 @@ function InvoiceScreen({ invoice }: { invoice: InvoicePayload }) {
 
   async function pay() {
     if (!address || chainId !== 56 || !isAddress(invoice.address)) {
+      if (!address) window.dispatchEvent(new Event("velope-open-wallet"));
       setError("Connect a wallet on BSC Mainnet to pay this invoice.");
       return;
     }
@@ -334,6 +335,7 @@ function PayoutScreen() {
       const tokenName = params.get("token")?.trim() ?? "";
       const amount = params.get("amount")?.trim() ?? "";
       const warn = params.get("warn")?.trim() ?? "";
+      const note = params.get("note")?.trim().slice(0, 120) ?? "";
       if (amount && (!/^\d+(\.\d+)?$/.test(amount) || !(Number(amount) > 0))) return;
       if (tokenName && !tokens.length) {
         pendingSearch.current = explicit ?? `?${query}`;
@@ -343,13 +345,13 @@ function PayoutScreen() {
         ? tokens.find((token) => token.symbol.toUpperCase() === tokenName.toUpperCase() && token.blockchain.toLowerCase() === "bsc" && !/deprecated/i.test(token.assetId))
         : null;
       if (tokenName && !match) return;
-      const signature = `${to}|${match?.symbol ?? ""}|${amount}|${warn}`;
+      const signature = `${to}|${match?.symbol ?? ""}|${amount}|${warn}|${note}`;
       if (!force && appliedRequest.current === signature) return;
       appliedRequest.current = signature;
       pendingSearch.current = null;
       setRows((current) => {
         const first = current[0] ?? empty();
-        return [{ ...first, address: to, amount: amount || first.amount }, ...current.slice(1)];
+        return [{ ...first, address: to, amount: amount || first.amount, memo: note || first.memo }, ...current.slice(1)];
       });
       if (match) {
         setDestId(match.assetId);

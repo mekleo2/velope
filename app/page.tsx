@@ -1,88 +1,64 @@
 "use client";
 
-import Link from "next/link";
-import { useState } from "react";
-import { useAccount } from "wagmi";
-import { Shell, Card, Field, Notice, Primary, inputClass } from "@/components/kit";
-import { ProofCard } from "@/components/proof-card";
-import { apiPost, messageFrom } from "@/lib/client/api";
-
-function formatBnb(value: string) {
-  const amount = Number(value);
-  if (!Number.isFinite(amount)) return value;
-  return amount.toLocaleString("en-US", { maximumFractionDigits: 4 });
-}
-
-const steps = [
-  ["Receive", "Clients pay a shared EVM receive address. They do not see your main wallet or pocket balance.", "/receive"],
-  ["Swap", "Rebalance inside the pocket with one off-chain signature and no BSC gas.", "/swap"],
-  ["Pay out", "Settle to a recipient. Your main wallet does not appear on that payout.", "/pay"],
-];
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { Shell } from "@/components/kit";
+import { PocketOnboarding, useActivePocket } from "@/components/pocket-mode";
 
 export default function HomePage() {
-  const { address } = useAccount();
-  const [judge, setJudge] = useState(false);
-  const [exposureAddress, setExposureAddress] = useState("");
-  const [exposure, setExposure] = useState<{ balanceBnb: string; nonce: number; explorerUrl: string } | null>(null);
-  const [error, setError] = useState("");
+  const router = useRouter();
+  const pocket = useActivePocket();
 
-  async function checkExposure(target = exposureAddress) {
-    setError("");
-    try {
-      setExposure((await apiPost("/api/exposure", { address: target || address })) as { balanceBnb: string; nonce: number; explorerUrl: string });
-    } catch (reason) {
-      setExposure(null);
-      setError(messageFrom(reason));
-    }
-  }
+  useEffect(() => {
+    if (pocket.local.ready && pocket.local.unlocked) router.replace("/receive");
+  }, [pocket.local.ready, pocket.local.unlocked, router]);
 
   return (
     <Shell>
-      <div className="grid gap-4">
-        <Card title="Get paid. Hold. Pay out.">
-          <p>
-            Velope is a private pocket on NEAR confidential balances for people who invoice, pay
-            contractors, or fund a fresh wallet on BNB Smart Chain. Private by default inside the
-            pocket. A payment receipt only when you export one.
-          </p>
-          <p className="text-sm text-muted">
-            Inbound and outbound timing and amounts are decoupled. A self-shield deposit from your
-            own wallet remains public on BSC.
-          </p>
-          <div className="flex flex-wrap items-center gap-4">
-            <Primary onClick={() => setJudge(true)}>Inspect Live Mainnet Proof (Judge Mode)</Primary>
-            <Link href="/verify" className="inline-block text-sm text-accent">Check a payment receipt</Link>
-          </div>
-        </Card>
-        {judge ? <ProofCard userAddress={address} /> : null}
-        <Card title="Check what BscScan sees">
-          <Field label="BSC address">
-            <input className={inputClass} value={exposureAddress} onChange={(event) => setExposureAddress(event.target.value)} placeholder={address ?? "0x…"} />
-          </Field>
-          <Primary onClick={() => checkExposure()}>Check</Primary>
-          {address ? (
-            <button type="button" className="text-sm text-accent" onClick={() => checkExposure(address)}>
-              Use connected wallet
-            </button>
-          ) : null}
-          {exposure ? (
-            <div className="text-sm">
-              <p className="discreet">{formatBnb(exposure.balanceBnb)} BNB · {exposure.nonce.toLocaleString("en-US")} public transactions</p>
-              <a className="text-accent" href={exposure.explorerUrl} target="_blank" rel="noreferrer">View on BscScan</a>
-              <p><Link href="/pay">Pay from Velope instead.</Link></p>
+      {pocket.local.ready && pocket.local.unlocked ? (
+        <p className="px-6 py-16 text-sm text-secondary">Opening your pocket…</p>
+      ) : (
+        <div className="mx-auto grid min-h-[calc(100vh-56px)] w-full max-w-[1280px] items-center gap-10 px-4 py-10 sm:px-6 lg:grid-cols-2 lg:px-8">
+          <div className="max-w-xl">
+            <h1 className="display text-4xl leading-[1.05] text-fg sm:text-5xl lg:text-6xl">
+              Your private spending pocket on BNB Smart Chain.
+            </h1>
+            <p className="mt-4 max-w-md text-base text-secondary">
+              Top up only what you plan to spend. Pay by QR, send BNB links, or swap privately with zero gas inside your pocket.
+            </p>
+            <div className="mt-8 max-w-md">
+              {pocket.local.ready ? <PocketOnboarding onDone={() => router.replace("/receive")} /> : <div className="h-40 animate-pulse rounded-xl bg-surface" />}
             </div>
-          ) : null}
-          {error ? <Notice tone="danger">{error}</Notice> : null}
-        </Card>
-        <div className="grid gap-3 md:grid-cols-3">
-          {steps.map(([title, copy, href]) => (
-            <Link key={href} href={href} className="rounded-card border border-line bg-surface-2 p-4">
-              <h2 className="display text-xl">{title}</h2>
-              <p className="mt-2 text-sm text-muted">{copy}</p>
-            </Link>
-          ))}
+          </div>
+          <MetalPocketCard />
+        </div>
+      )}
+    </Shell>
+  );
+}
+
+function MetalPocketCard() {
+  return (
+    <div className="relative mx-auto w-full max-w-[440px]">
+      <div className="absolute -inset-10 rounded-full bg-[radial-gradient(circle,rgba(212,175,106,0.16),transparent_68%)]" />
+      <div className="relative aspect-[1.62/1] overflow-hidden rounded-[20px] border border-white/10 bg-gradient-to-br from-[#1b1e23] via-[#141619] to-[#090a0b] p-6 shadow-[0_28px_80px_rgba(0,0,0,0.45)]">
+        <svg viewBox="0 0 320 200" className="pointer-events-none absolute inset-0 h-full w-full" fill="none" aria-hidden="true">
+          <path d="M40 48h240v112H40z" stroke="rgba(212,175,106,0.35)" strokeWidth="1.2" />
+          <path d="M40 56 160 118 280 56" stroke="rgba(212,175,106,0.55)" strokeWidth="1.2" />
+          <path d="M196 28c36 18 64 18 96 0" stroke="rgba(212,175,106,0.25)" />
+          <path d="M208 168c28-16 58-16 92 0" stroke="rgba(212,175,106,0.2)" />
+        </svg>
+        <div className="relative flex h-full flex-col">
+          <div className="flex items-center justify-between">
+            <p className="display text-2xl">Velope</p>
+            <span className="tag text-secondary">0 BSC gas · Off-chain settlement</span>
+          </div>
+          <div className="mt-auto">
+            <p className="discreet font-mono text-3xl tracking-tight">2,480.00</p>
+            <p className="mt-1 text-sm text-secondary">USDT · private balance</p>
+          </div>
         </div>
       </div>
-    </Shell>
+    </div>
   );
 }

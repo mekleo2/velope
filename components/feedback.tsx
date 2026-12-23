@@ -28,7 +28,7 @@ export function CopyButton({ value, children = "Copy" }: { value: string; childr
   return (
     <button
       type="button"
-      className={`min-h-11 rounded-full border px-3 text-sm ${copied ? "border-ok text-ok" : "border-line"}`}
+      className={`inline-flex h-10 items-center rounded-lg border px-3 text-sm ${copied ? "border-ok text-ok" : "border-line"}`}
       onClick={() => {
         void copyText(value)
           .then(() => {
@@ -52,7 +52,7 @@ export function RefreshIcon({ spinning }: { spinning: boolean }) {
   );
 }
 
-export function RefreshButton({ onRefresh, updatedAt = 0 }: { onRefresh: () => Promise<void>; updatedAt?: number }) {
+export function RefreshButton({ onRefresh, updatedAt = 0, compact = false }: { onRefresh: () => Promise<void>; updatedAt?: number; compact?: boolean }) {
   const [phase, setPhase] = useState<"idle" | "busy" | "done">("idle");
   const [error, setError] = useState("");
   const [stamp, setStamp] = useState("");
@@ -80,10 +80,10 @@ export function RefreshButton({ onRefresh, updatedAt = 0 }: { onRefresh: () => P
   }
 
   return (
-    <span className="inline-flex flex-col items-center gap-1">
-      <button type="button" disabled={phase === "busy"} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm disabled:opacity-60" onClick={() => void run()}>
+    <span className={`inline-flex items-center gap-2 ${compact ? "" : "flex-col"}`}>
+      <button type="button" disabled={phase === "busy"} className={`inline-flex items-center justify-center gap-2 rounded-lg border border-line text-sm disabled:opacity-60 ${compact ? "h-8 w-8" : "h-10 px-3"}`} onClick={() => void run()} aria-label="Refresh">
         <RefreshIcon spinning={phase === "busy"} />
-        {phase === "busy" ? "Refreshing…" : phase === "done" ? "✓ Updated" : "Refresh"}
+        {compact ? null : phase === "busy" ? "Refreshing…" : phase === "done" ? "Updated" : "Refresh"}
       </button>
       {stamp ? <span className="text-xs text-muted">Updated {stamp}</span> : null}
       {error ? <span className="text-xs text-danger">{error}</span> : null}

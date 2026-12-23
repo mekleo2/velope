@@ -14,15 +14,17 @@ export function RequestAmount({
 }) {
   const [symbol, setSymbol] = useState<(typeof CHOICES)[number]>("USDT");
   const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
   const [copied, setCopied] = useState(false);
   const valid = /^\d+(\.\d+)?$/.test(amount.trim()) && Number(amount) > 0;
-  const link = valid && typeof window !== "undefined" ? `${window.location.origin}/pay?to=${address}&token=${symbol}&amount=${amount.trim()}` : "";
+  const noteQuery = note.trim() ? `&note=${encodeURIComponent(note.trim().slice(0, 80))}` : "";
+  const link = valid && typeof window !== "undefined" ? `${window.location.origin}/pay?to=${address}&token=${symbol}&amount=${amount.trim()}${noteQuery}` : "";
   const report = useRef(onEncode);
   report.current = onEncode;
 
   useEffect(() => {
     report.current(link || null);
-  }, [link, valid, amount, symbol]);
+  }, [link, valid, amount, symbol, note]);
 
   async function share() {
     if (!link) return;
@@ -41,44 +43,51 @@ export function RequestAmount({
   }
 
   return (
-    <div className="grid gap-3">
-      <p className="text-sm text-muted">Request specific amount</p>
-      <div className="flex flex-wrap gap-2">
+    <div className="grid gap-3 border-t border-line pt-4">
+      <div>
+        <p className="text-sm font-medium">Request payment</p>
+        <p className="mt-1 text-sm text-secondary">Optional amount and note. The raw link stays behind Copy and Share.</p>
+      </div>
+      <div className="flex flex-wrap gap-1 rounded-lg bg-surface-2 p-1">
         {CHOICES.map((choice) => (
           <button
             key={choice}
             type="button"
-            className={`min-h-11 rounded-full px-3 text-sm ${symbol === choice ? "bg-accent text-accent-ink" : "border border-line"}`}
+            className={`seg flex-1 ${symbol === choice ? "seg-on" : ""}`}
             onClick={() => setSymbol(choice)}
           >
             {choice}
           </button>
         ))}
       </div>
-      <div className="flex gap-2">
+      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
         <input
-          className="min-h-11 w-full rounded-xl border border-line bg-bg px-3 text-sm discreet"
+          className="h-10 w-full rounded-lg border border-line bg-surface-2 px-3 text-sm discreet"
           inputMode="decimal"
           placeholder="Amount, optional"
           aria-label="Requested amount"
           value={amount}
           onChange={(event) => setAmount(event.target.value)}
         />
-        {amount ? (
-          <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => setAmount("")}>
-            Clear
-          </button>
-        ) : null}
+        <button type="button" className="h-10 rounded-lg border border-line px-3 text-sm" onClick={() => { setAmount(""); setNote(""); }}>
+          Clear
+        </button>
       </div>
+      <input
+        className="h-10 w-full rounded-lg border border-line bg-surface-2 px-3 text-sm discreet"
+        placeholder="Note / reference, optional"
+        aria-label="Payment note"
+        value={note}
+        onChange={(event) => setNote(event.target.value)}
+        maxLength={80}
+      />
       {valid ? (
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          <p className="text-sm">Velope payment QR</p>
-          <p className="discreet text-sm">Requesting {amount.trim()} {symbol} · BSC</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="tag">Velope payment QR</span>
+          <p className="discreet text-sm text-secondary">Requesting {amount.trim()} {symbol} · BSC</p>
           <button
             type="button"
-            className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border px-3 ${copied ? "border-ok text-ok" : "border-line"}`}
-            aria-label={copied ? "Link copied" : "Copy payment link"}
-            title={copied ? "Link copied" : "Copy payment link"}
+            className={`inline-flex h-10 items-center rounded-lg border px-3 text-sm ${copied ? "border-ok text-ok" : "border-line"}`}
             onClick={() => {
               void copyText(link).then(() => {
                 setCopied(true);
@@ -86,28 +95,10 @@ export function RequestAmount({
               });
             }}
           >
-            {copied ? (
-              <span className="text-sm">Link copied</span>
-            ) : (
-              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <rect x="9" y="9" width="11" height="11" rx="2" />
-                <path d="M5 15V5a2 2 0 0 1 2-2h10" />
-              </svg>
-            )}
+            {copied ? "Link copied" : "Copy link"}
           </button>
-          <button
-            type="button"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-line px-3"
-            aria-label="Share payment link"
-            title="Share payment link"
-            onClick={() => void share()}
-          >
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <circle cx="18" cy="5" r="3" />
-              <circle cx="6" cy="12" r="3" />
-              <circle cx="18" cy="19" r="3" />
-              <path d="M8.6 13.5 15.4 17.5M15.4 6.5 8.6 10.5" />
-            </svg>
+          <button type="button" className="inline-flex h-10 items-center rounded-lg border border-line px-3 text-sm" onClick={() => void share()}>
+            Share
           </button>
         </div>
       ) : null}

@@ -7,7 +7,7 @@ const QrScannerModal = dynamic(() => import("@/components/qr-scanner-modal").the
 
 function Viewfinder() {
   return (
-    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+    <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
       <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" strokeLinecap="round" />
       <path d="M7 12h10" strokeLinecap="round" />
     </svg>
@@ -21,7 +21,7 @@ export function ScanQrButton({ compact = false }: { compact?: boolean }) {
     <>
       <button
         type="button"
-        className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-line px-3 text-sm ${compact ? "min-w-11" : ""}`}
+        className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-line px-3 text-sm ${compact ? "w-10 px-0" : ""}`}
         aria-label="Scan QR"
         title="Scan QR"
         onClick={() => {

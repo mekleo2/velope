@@ -1,7 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
-import { Card, Notice, Primary, Shell } from "@/components/kit";
+import { useAccount } from "wagmi";
+import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
+import { ProofCard } from "@/components/proof-card";
 import { apiPost, messageFrom } from "@/lib/client/api";
 import { humanActivityAmount } from "@/lib/client/pocket";
 
@@ -15,6 +18,12 @@ type Report = {
     explorerUrl?: string;
   };
 };
+
+function formatBnb(value: string) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return value;
+  return amount.toLocaleString("en-US", { maximumFractionDigits: 4 });
+}
 
 function resultHeading(report: Report) {
   const absent = report.quoteSignature === "absent" || report.quoteSignature === "not-included";
@@ -37,12 +46,16 @@ function assetLabel(amount: unknown, symbol: unknown) {
 }
 
 export default function VerifyPage() {
+  const { address } = useAccount();
   const [text, setText] = useState("");
   const [filename, setFilename] = useState("");
   const [dragging, setDragging] = useState(false);
   const [asset, setAsset] = useState("");
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState("");
+  const [exposureAddress, setExposureAddress] = useState("");
+  const [exposure, setExposure] = useState<{ balanceBnb: string; nonce: number; explorerUrl: string } | null>(null);
+  const [exposureError, setExposureError] = useState("");
 
   function loadFile(file: File) {
     setFilename(file.name);
@@ -64,83 +77,121 @@ export default function VerifyPage() {
     }
   }
 
+  async function checkExposure(target = exposureAddress) {
+    setExposureError("");
+    try {
+      setExposure((await apiPost("/api/exposure", { address: target || address })) as { balanceBnb: string; nonce: number; explorerUrl: string });
+    } catch (reason) {
+      setExposure(null);
+      setExposureError(messageFrom(reason));
+    }
+  }
+
   return (
-    <Shell audience="public">
-      <Card title="Check a payment receipt">
-        <p className="text-sm text-muted">No wallet. Paste the JSON or drop the file. The check uses the 1Click signature and the live BSC transaction.</p>
-        <textarea
-          className={`min-h-40 w-full rounded-xl border bg-bg p-3 text-sm ${dragging ? "border-accent" : "border-line"}`}
-          placeholder="Paste payment receipt JSON here, or upload / drag a .json file..."
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          onDragOver={(event) => {
-            event.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(event) => {
-            event.preventDefault();
-            setDragging(false);
-            const file = event.dataTransfer.files[0];
-            if (!file) return;
-            void loadFile(file).then((contents) => check(contents));
-          }}
-        />
-        {filename ? <p className="text-xs text-muted">Loaded: {filename}</p> : null}
-        <div className="flex flex-wrap gap-2">
-          <Primary onClick={() => check()}>Verify</Primary>
-          <label className="inline-flex min-h-11 cursor-pointer items-center rounded-full border border-line bg-surface-2 px-4 text-sm">
-            Upload JSON
-            <input
-              className="sr-only"
-              type="file"
-              accept=".json,application/json"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
+    <Shell>
+      <div className="grid items-start gap-6 lg:grid-cols-12">
+        <div className="grid gap-6 lg:col-span-7">
+          <Card title="Check a payment receipt">
+            <p className="text-sm text-secondary">No wallet. Paste the JSON or drop the file. The check uses the 1Click signature and the live BSC transaction.</p>
+            <textarea
+              className={`min-h-40 w-full rounded-lg border bg-surface-2 p-3 text-sm ${dragging ? "border-[rgba(212,175,106,0.45)]" : "border-line"}`}
+              placeholder="Paste payment receipt JSON here, or upload / drag a .json file..."
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                const file = event.dataTransfer.files[0];
                 if (!file) return;
                 void loadFile(file).then((contents) => check(contents));
               }}
             />
-          </label>
-        </div>
-        {report ? (
-          <div className="rounded-xl border border-line bg-bg p-4 text-sm">
-            <p className={report.verified ? "text-ok" : "text-danger"}>{resultHeading(report)}</p>
-            <dl className="mt-3 grid gap-2">
-              <div className="flex justify-between gap-3">
-                <dt className="text-muted">Amount & asset</dt>
-                <dd className="text-right">{asset || "BSC"}</dd>
+            {filename ? <p className="text-xs text-muted">Loaded: {filename}</p> : null}
+            <div className="flex flex-wrap gap-2">
+              <Primary onClick={() => check()}>Verify</Primary>
+              <label className="inline-flex h-10 cursor-pointer items-center rounded-lg border border-line px-3 text-sm">
+                Upload JSON
+                <input
+                  className="sr-only"
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    void loadFile(file).then((contents) => check(contents));
+                  }}
+                />
+              </label>
+            </div>
+            {report ? (
+              <div className="rounded-lg border border-line bg-surface-2 p-4 text-sm">
+                <p className={report.verified ? "text-ok" : "text-danger"}>{resultHeading(report)}</p>
+                <dl className="mt-3 grid gap-2">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted">Amount & asset</dt>
+                    <dd className="text-right">{asset || "BSC"}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted">1Click signature</dt>
+                    <dd className="text-right">{signatureCopy(report.quoteSignature)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted">BSC transaction</dt>
+                    <dd className="text-right">{report.chain.found ? "Confirmed" : "Not found"}</dd>
+                  </div>
+                  {report.chain.publicSender ? (
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-muted">On-chain sender (1Click solver)</dt>
+                      <dd className="break-all text-right font-mono text-xs">{report.chain.publicSender}</dd>
+                    </div>
+                  ) : null}
+                  {report.chain.recipient ? (
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-muted">Recipient</dt>
+                      <dd className="break-all text-right font-mono text-xs">{report.chain.recipient}</dd>
+                    </div>
+                  ) : null}
+                </dl>
+                {report.chain.explorerUrl ? (
+                  <a className="mt-3 inline-block text-sm text-accent" href={report.chain.explorerUrl} target="_blank" rel="noreferrer">
+                    View on BscScan
+                  </a>
+                ) : null}
               </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-muted">1Click signature</dt>
-                <dd className="text-right">{signatureCopy(report.quoteSignature)}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-muted">BSC transaction</dt>
-                <dd className="text-right">{report.chain.found ? "Confirmed" : "Not found"}</dd>
-              </div>
-              {report.chain.publicSender ? (
-                <div className="flex justify-between gap-3">
-                  <dt className="text-muted">On-chain sender (1Click solver)</dt>
-                  <dd className="break-all text-right font-mono text-xs">{report.chain.publicSender}</dd>
-                </div>
-              ) : null}
-              {report.chain.recipient ? (
-                <div className="flex justify-between gap-3">
-                  <dt className="text-muted">Recipient</dt>
-                  <dd className="break-all text-right font-mono text-xs">{report.chain.recipient}</dd>
-                </div>
-              ) : null}
-            </dl>
-            {report.chain.explorerUrl ? (
-              <a className="mt-3 inline-block text-accent" href={report.chain.explorerUrl} target="_blank" rel="noreferrer">
-                View on BscScan
-              </a>
             ) : null}
-          </div>
-        ) : null}
-        {error ? <Notice tone="danger">{error}</Notice> : null}
-      </Card>
+            {error ? <Notice tone="danger">{error}</Notice> : null}
+          </Card>
+          <Card title="Check what BscScan sees">
+            <Field label="BSC address">
+              <input className={inputClass} value={exposureAddress} onChange={(event) => setExposureAddress(event.target.value)} placeholder={address ?? "0x…"} />
+            </Field>
+            <div className="flex flex-wrap items-center gap-3">
+              <Primary onClick={() => checkExposure()}>Check</Primary>
+              {address ? (
+                <button type="button" className="h-10 text-sm text-secondary" onClick={() => checkExposure(address)}>
+                  Use connected wallet
+                </button>
+              ) : null}
+            </div>
+            {exposure ? (
+              <div className="text-sm">
+                <p className="discreet">{formatBnb(exposure.balanceBnb)} BNB · {exposure.nonce.toLocaleString("en-US")} public transactions</p>
+                <a className="text-accent" href={exposure.explorerUrl} target="_blank" rel="noreferrer">View on BscScan</a>
+                <p className="mt-2"><Link href="/pay">Pay from Velope instead.</Link></p>
+              </div>
+            ) : null}
+            {exposureError ? <Notice tone="danger">{exposureError}</Notice> : null}
+          </Card>
+        </div>
+        <div className="lg:col-span-5">
+          <ProofCard userAddress={address} />
+        </div>
+      </div>
     </Shell>
   );
 }

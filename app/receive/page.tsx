@@ -3,19 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import { useAccount, useSendTransaction, useWriteContract } from "wagmi";
 import { bsc as bscChain } from "wagmi/chains";
-import { CopyButton, RefreshButton } from "@/components/feedback";
-import { LocalBackupNote, useActivePocket } from "@/components/pocket-mode";
+import { CopyButton, RefreshButton, copyText } from "@/components/feedback";
+import { LocalBackupPanel, useActivePocket } from "@/components/pocket-mode";
+import { PocketBalances } from "@/components/balances";
 import { RequestAmount } from "@/components/request-amount";
 import { QrFrame } from "@/components/qr-frame";
-import { TokenCombobox } from "@/components/token-combobox";
 import { TopUpCard } from "@/components/top-up";
-import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
+import { Card, Field, Notice, Primary, Segmented, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { signAuthPayload } from "@/lib/client/erc191";
-import { downloadInvoicePng, networkLabel } from "@/lib/client/invoice";
 import { formatWalletError } from "@/lib/client/wallet-error";
 import { chainBadges, hasBscBadge, isNativeToken, parseTokens, parseUnits, quoteOf } from "@/lib/client/pocket";
-import { encodeFragment, type InvoicePayload } from "@/lib/client/suite";
 import { readSession, readUnlockSignature, rememberUnlockSignature, writeSession } from "@/lib/client/session";
 import { saveActiveRecord } from "@/lib/client/localPocket";
 import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
@@ -51,13 +49,9 @@ export default function ReceivePage() {
   const [destId, setDestId] = useState("");
   const [amount, setAmount] = useState("");
   const [tab, setTab] = useState<"receive" | "shield" | "topup">("receive");
+  const [rail, setRail] = useState<"private" | "bsc" | "shield">("private");
   const [qr, setQr] = useState("");
   const [requestEncode, setRequestEncode] = useState<string | null>(null);
-  const [invoiceToken, setInvoiceToken] = useState("");
-  const [invoiceAmount, setInvoiceAmount] = useState("");
-  const [invoiceMemo, setInvoiceMemo] = useState("");
-  const [invoiceLink, setInvoiceLink] = useState("");
-  const [invoiceQr, setInvoiceQr] = useState("");
   const autoLoaded = useRef(false);
 
   const account = address?.toLowerCase();
@@ -230,25 +224,9 @@ export default function ReceivePage() {
     return name === "bsc" || name === "bnb";
   });
   const canTopUp = pocket.mode === "local" && pocket.local.unlocked && Boolean(bscReceive?.address);
-
-  useEffect(() => {
-    if (tab === "topup" && !canTopUp) setTab("receive");
-  }, [tab, canTopUp]);
   const evmNames = new Set(["eth", "ethereum", "base", "arb", "arbitrum", "bsc", "op", "optimism", "polygon", "pol", "avax", "scroll", "linea"]);
   const evmBadges = badges.filter((badge) => evmNames.has(badge.blockchain.toLowerCase()));
   const shared = evmBadges[0] ?? badges[0];
-  const chainRank = (name: string) => {
-    const normalized = name.toLowerCase();
-    if (normalized === "bsc" || normalized === "bnb") return 0;
-    if (normalized === "eth" || normalized === "ethereum") return 1;
-    if (normalized === "base") return 2;
-    if (normalized === "arb" || normalized === "arbitrum") return 3;
-    return 9;
-  };
-  const sharedChains = (shared
-    ? badges.filter((badge) => badge.address.toLowerCase() === shared.address.toLowerCase())
-    : []
-  ).slice().sort((left, right) => chainRank(left.blockchain) - chainRank(right.blockchain) || left.blockchain.localeCompare(right.blockchain));
 
   useEffect(() => {
     const value = requestEncode || shared?.address;
@@ -265,195 +243,188 @@ export default function ReceivePage() {
     };
   }, [shared?.address, requestEncode]);
 
-  async function createInvoice() {
-    if (!shared) {
-      setError("Load the shared receive address first.");
-      return;
+  const requestLabel = (() => {
+    if (!requestEncode) return "";
+    try {
+      const params = new URL(requestEncode).searchParams;
+      const amount = params.get("amount");
+      const token = params.get("token");
+      return amount && token ? `${amount} ${token}` : "";
+    } catch {
+      return "";
     }
-    const token = tokens.find((entry) => entry.assetId === invoiceToken);
-    const payload: InvoicePayload = {
-      kind: "invoice",
-      token: token?.assetId ?? "",
-      symbol: token?.symbol ?? "Any token",
-      amount: invoiceAmount.trim(),
-      memo: invoiceMemo.trim(),
-      address: shared.address,
-      chains: sharedChains.map((badge) => badge.blockchain),
-      network: token ? networkLabel(token.blockchain) : "Shared EVM",
-      blockchain: token?.blockchain ?? "",
-    };
-    const link = `${window.location.origin}/pay#${encodeFragment(payload)}`;
-    setInvoiceLink(link);
-    const QR = await import("qrcode");
-    setInvoiceQr(await QR.toString(link, { type: "svg", margin: 1, width: 220 }));
+  })();
+  const qrValue = requestEncode || shared?.address || "";
+
+  async function shareRequest() {
+    if (!qrValue) return;
+    const text = requestLabel ? `Pay ${requestLabel} on BSC` : "Velope payment address";
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: "Velope payment request", text, url: qrValue });
+        return;
+      } catch (reason) {
+        if (reason instanceof Error && reason.name === "AbortError") return;
+      }
+    }
+    await copyText(qrValue);
   }
 
-  async function downloadInvoiceCard() {
-    if (!invoiceLink || !shared) return;
-    const token = tokens.find((entry) => entry.assetId === invoiceToken);
-    await downloadInvoicePng({
-      link: invoiceLink,
-      amount: invoiceAmount.trim(),
-      symbol: token?.symbol ?? "Any token",
-      network: token ? networkLabel(token.blockchain) : "Shared EVM",
-      memo: invoiceMemo.trim(),
-      address: shared.address,
-    });
-  }
+  const needsBackup = pocket.mode === "local" && pocket.local.unlocked && !pocket.local.backupConfirmed;
+  const loadingAddress = !needsBackup && unlocked && !shared && !error;
 
   return (
     <Shell>
-      <div className="grid gap-4">
-        {pocket.mode === "local" && pocket.sessionStatus === "failed" ? (
-          <Card title="Pocket session">
-            <p className="text-sm text-muted">The private pocket is open on this device, but the session did not start.</p>
-            {error ? <Notice tone="danger">{error}</Notice> : null}
-            <Primary onClick={() => pocket.retrySession()}>Retry session</Primary>
-          </Card>
-        ) : pocket.mode === "local" && pocket.sessionStatus === "opening" ? (
-          <p className="text-sm text-muted">Opening the pocket session…</p>
-        ) : unlocked ? (
-          <p className="w-fit rounded-full border border-ok/40 bg-surface px-3 py-2 text-sm text-ok">Pocket unlocked</p>
-        ) : pocket.mode === "local" || (pocket.local.saved && !pocket.local.unlocked) ? null : (
-        <Card title="Unlock the pocket">
-          <p className="text-sm text-muted">
-            One off-chain signature proves this wallet owns the pocket. No BSC gas, and no NEAR wallet.
-          </p>
-          <Primary disabled={!address || busy} onClick={unlock}>
-            Sign to unlock
-          </Primary>
-        </Card>
-        )}
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={`min-h-11 rounded-full px-4 text-sm ${tab === "receive" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setTab("receive")}>
-            Receive from others
-          </button>
-          <button type="button" className={`min-h-11 rounded-full px-4 text-sm ${tab === "shield" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setTab("shield")}>
-            Self-shield
-          </button>
-          {canTopUp ? (
-            <button type="button" className={`min-h-11 rounded-full px-4 text-sm ${tab === "topup" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setTab("topup")}>
-              Top up from wallet
-            </button>
+      <div className="grid items-start gap-6 lg:grid-cols-12">
+        <div className="grid gap-4 lg:col-span-7">
+          {pocket.mode === "local" && pocket.sessionStatus === "failed" ? (
+            <Card title="Pocket session">
+              <p className="text-sm text-secondary">The private pocket is open on this device, but the session did not start.</p>
+              {error ? <Notice tone="danger">{error}</Notice> : null}
+              <Primary onClick={() => pocket.retrySession()}>Retry session</Primary>
+            </Card>
+          ) : pocket.mode === "local" && pocket.sessionStatus === "opening" ? (
+            <p className="text-sm text-secondary">Opening the pocket session…</p>
           ) : null}
-        </div>
-        {tab === "topup" && canTopUp && bscReceive ? (
-          <TopUpCard depositAddress={bscReceive.address as `0x${string}`} pocketAddress={address ?? pocket.local.address ?? ""} tokens={tokens} />
-        ) : tab === "receive" ? (
-        <>
-        <Card title="Shared EVM Receive Address">
-          {pocket.mode === "local" && !pocket.local.backupConfirmed ? <LocalBackupNote /> : (
-          <>
-          <p className="text-sm text-muted">
-            BSC · ETH · Base · Arbitrum · and every other EVM chain 1Click returns on this address.
-            It is not labeled as only your BSC address.
-          </p>
-          {shared ? (
-            <QrFrame svg={qr}>
-              <p className="max-w-md break-all font-mono text-sm">{shared.address}</p>
-              <p className="text-sm text-muted">{sharedChains.map((badge) => badge.blockchain.toUpperCase()).join(" · ") || "Shared EVM"}</p>
-              <div className="flex flex-wrap justify-center gap-2">
-                <CopyButton value={shared.address} />
-                <RefreshButton onRefresh={loadReceive} />
-              </div>
-            </QrFrame>
-          ) : (
-            <>
-              <Primary disabled={!account || busy} onClick={() => void loadReceive().catch(() => undefined)}>
-                Load receive address
-              </Primary>
-              <Notice>No chain badges yet. If BSC is absent after loading, use Self-shield.</Notice>
-            </>
-          )}
-          {bscReceive?.address ? (
-            <RequestAmount
-              address={bscReceive.address}
-              onEncode={(payload) => setRequestEncode(payload)}
+          <section className="rounded-xl border border-line bg-surface p-5 sm:p-6">
+            <Segmented
+              value={tab === "topup" ? "topup" : "receive"}
+              onChange={(id) => setTab(id === "topup" ? "topup" : "receive")}
+              options={[
+                { id: "receive", label: "Receive" },
+                { id: "topup", label: "Top up" },
+              ]}
             />
-          ) : null}
-          {badges.length > 0 ? (
-            <details className="rounded-xl border border-line p-3">
-              <summary className="cursor-pointer text-sm">All supported networks ({badges.length})</summary>
-              <ul className="mt-3 grid gap-2">
-                {badges.map((badge) => (
-                  <li key={`${badge.blockchain}-${badge.address}`} className="text-sm">
-                    <span className="uppercase text-muted">{badge.blockchain}</span>
-                    <div className="break-all font-mono text-xs">{badge.address}</div>
-                    {badge.memo ? <div className="text-muted">Memo {badge.memo}</div> : null}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
-          {!bscListed && quote ? (
-            <Notice>BSC was not in chainDepositAddresses. Inbound BSC funding uses a one-time quote, not a made-up badge.</Notice>
-          ) : null}
-          </>
-          )}
-        </Card>
-        <Card title="Create Private Invoice Link">
-          <Field label="Invoice token">
-            <TokenCombobox tokens={tokens} value={invoiceToken} onChange={setInvoiceToken} />
-          </Field>
-          <Field label="Exact amount, optional">
-            <input className={inputClass} value={invoiceAmount} onChange={(event) => setInvoiceAmount(event.target.value)} />
-          </Field>
-          <Field label="Memo, stays in the link fragment">
-            <input className={`${inputClass} discreet`} value={invoiceMemo} onChange={(event) => setInvoiceMemo(event.target.value)} />
-          </Field>
-          <Primary type="button" onClick={createInvoice}>
-            Create Private Invoice Link
-          </Primary>
-          {invoiceLink ? (
-            <QrFrame svg={invoiceQr}>
-              <p className="max-w-md break-all text-xs">{invoiceLink}</p>
-              <div className="flex flex-wrap justify-center gap-2">
-                <CopyButton value={invoiceLink}>Copy link</CopyButton>
-                <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={downloadInvoiceCard}>
-                  Download QR card
-                </button>
+            {tab === "topup" ? (
+              <div className="mt-5 grid gap-4">
+                <Segmented
+                  value={rail}
+                  onChange={(id) => setRail(id as "private" | "bsc" | "shield")}
+                  options={[
+                    { id: "private", label: "From private balance (0 gas)" },
+                    { id: "bsc", label: "From BSC wallet" },
+                    { id: "shield", label: "Self-shield address" },
+                  ]}
+                />
+                {rail === "shield" ? (
+                  <div className="grid gap-3">
+                    <p className="text-sm text-secondary">
+                      A fresh one-time quote keeps repeated top-ups off the shared receive address. Refunds go back to this wallet if the deposit fails. The BSC transfer stays public.
+                    </p>
+                    <Field label="BSC token">
+                      <select className={inputClass} value={assetId} onChange={(event) => setAssetId(event.target.value)}>
+                        <option value="">Choose</option>
+                        {bsc.map((token) => (
+                          <option key={token.assetId} value={token.assetId}>{token.symbol}</option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="Pocket asset to receive">
+                      <select className={inputClass} value={destId} onChange={(event) => setDestId(event.target.value)}>
+                        <option value="">Choose</option>
+                        {destinations.map((token) => (
+                          <option key={token.assetId} value={token.assetId}>{token.symbol} · {token.blockchain}</option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="Amount">
+                      <input className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+                    </Field>
+                    <Primary disabled={!address || busy} onClick={shield}>Shield into the pocket</Primary>
+                    <Notice>If the bridge minimum is higher, the error is shown here instead of a failed silent send.</Notice>
+                  </div>
+                ) : canTopUp && bscReceive ? (
+                  <TopUpCard
+                    mode={rail === "private" ? "private" : "bsc"}
+                    bare
+                    depositAddress={bscReceive.address as `0x${string}`}
+                    pocketAddress={address ?? pocket.local.address ?? ""}
+                    tokens={tokens}
+                  />
+                ) : (
+                  <Notice>The shared BSC deposit address is still loading. Self-shield can create a one-time address now.</Notice>
+                )}
               </div>
-            </QrFrame>
-          ) : null}
-        </Card>
-        </>
-        ) : (
-        <Card title="Self-shield from this wallet">
-          <p className="text-sm text-muted">
-            A fresh one-time quote keeps repeated top-ups off the shared receive address. Refunds go
-            back to this wallet if the deposit fails. The BSC transfer stays public.
-          </p>
-          <Field label="BSC token">
-            <select className={inputClass} value={assetId} onChange={(event) => setAssetId(event.target.value)}>
-              <option value="">Choose</option>
-              {bsc.map((token) => (
-                <option key={token.assetId} value={token.assetId}>
-                  {token.symbol}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Pocket asset to receive">
-            <select className={inputClass} value={destId} onChange={(event) => setDestId(event.target.value)}>
-              <option value="">Choose</option>
-              {destinations.map((token) => (
-                <option key={token.assetId} value={token.assetId}>
-                  {token.symbol} · {token.blockchain}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Amount">
-            <input className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
-          </Field>
-          <Primary disabled={!address || busy} onClick={shield}>
-            Shield into the pocket
-          </Primary>
-          <Notice>If the bridge minimum is higher, the error is shown here instead of a failed silent send.</Notice>
-        </Card>
-        )}
-        {note ? <Notice tone="ok">{note}</Notice> : null}
-        {error ? <Notice tone="danger">{error}</Notice> : null}
+            ) : needsBackup ? (
+              <div className="mt-5"><LocalBackupPanel /></div>
+            ) : (
+              <div className="mt-5 grid gap-4">
+                {loadingAddress || (busy && !shared) ? (
+                  <div className="grid gap-2" aria-hidden="true">
+                    <div className="h-3 w-24 animate-pulse rounded bg-hover" />
+                    <div className="h-10 w-full animate-pulse rounded-lg bg-hover" />
+                  </div>
+                ) : shared ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="min-w-0 break-all font-mono text-sm">{shared.address}</p>
+                    <div className="flex items-center gap-2">
+                      <CopyButton value={shared.address} />
+                      <RefreshButton compact onRefresh={loadReceive} />
+                    </div>
+                  </div>
+                ) : (
+                  <button type="button" className="h-10 w-fit text-sm text-secondary" onClick={() => void loadReceive().catch(() => undefined)}>
+                    Try again
+                  </button>
+                )}
+                {bscReceive?.address ? <RequestAmount address={bscReceive.address} onEncode={(payload) => setRequestEncode(payload)} /> : null}
+                {badges.length > 0 ? (
+                  <details className="rounded-lg border border-line bg-surface-2 px-3 py-2">
+                    <summary className="cursor-pointer text-sm">Supported networks ({badges.length})</summary>
+                    <p className="mt-2 text-sm text-secondary">One shared EVM address. BSC is listed only when 1Click returns it.</p>
+                    <ul className="mt-3 grid gap-2">
+                      {badges.map((badge) => (
+                        <li key={`${badge.blockchain}-${badge.address}`} className="text-sm">
+                          <span className="uppercase text-muted">{badge.blockchain}</span>
+                          <div className="break-all font-mono text-xs">{badge.address}</div>
+                          {badge.memo ? <div className="text-muted">Memo {badge.memo}</div> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+                {!bscListed && quote ? (
+                  <Notice>BSC was not in chainDepositAddresses. Inbound BSC funding uses a one-time quote, not a made-up badge.</Notice>
+                ) : null}
+              </div>
+            )}
+          </section>
+          {note ? <Notice tone="ok">{note}</Notice> : null}
+          {error ? <Notice tone="danger">{error}</Notice> : null}
+        </div>
+        <aside className="grid gap-4 lg:sticky lg:top-20 lg:col-span-5">
+          <PocketBalances />
+          {tab === "topup" ? (
+            <section className="rounded-xl border border-line bg-surface p-5">
+              <h2 className="text-base font-medium">How funds enter</h2>
+              <p className="mt-3 text-sm text-secondary">
+                {rail === "private"
+                  ? "A private balance moves 1:1 inside the pocket. There is no BSC transaction and no gas."
+                  : rail === "bsc"
+                    ? "A BSC wallet transfer is public. Fund a buffer, then pay out later so timing and size do not line up."
+                    : "Self-shield uses a one-time deposit address. The BSC send stays public. The pocket only receives the result."}
+              </p>
+            </section>
+          ) : (
+            <section className="rounded-xl border border-line bg-surface p-5">
+              <div className="mb-4 flex flex-wrap items-center gap-2">
+                <span className="tag">Velope payment QR</span>
+                {requestLabel ? <p className="discreet text-sm text-secondary">Requesting {requestLabel} · BSC</p> : null}
+              </div>
+              {qr ? (
+                <QrFrame svg={qr} />
+              ) : (
+                <div className="mx-auto h-[220px] w-[220px] animate-pulse rounded-xl bg-hover" />
+              )}
+              {qrValue ? (
+                <div className="mt-4 flex justify-center gap-2">
+                  <CopyButton value={qrValue}>{requestEncode ? "Copy link" : "Copy"}</CopyButton>
+                  <button type="button" className="h-10 rounded-lg border border-line px-3 text-sm" onClick={() => void shareRequest()}>Share</button>
+                </div>
+              ) : null}
+            </section>
+          )}
+        </aside>
       </div>
     </Shell>
   );

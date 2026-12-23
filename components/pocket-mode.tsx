@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAccount, useSignMessage } from "wagmi";
-import { Card, Field, Notice, Primary } from "@/components/kit";
+import { Card, Field, Notice, Primary } from "@/components/ui";
 import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
 import { VaultFilePicker, type VaultBackup } from "@/components/vault-file";
 import { useDiscreet } from "@/components/discreet";
@@ -30,7 +30,6 @@ import {
 import { externalWalletSigner, localPocketSigner, type PocketSigner, type SignerMode } from "@/lib/client/signer";
 
 const MODE_KEY = "velope.signerMode";
-const OPEN_WALLET = "velope-open-wallet";
 
 export type SessionStatus = "idle" | "opening" | "ready" | "failed";
 type SetupView = "create" | "import" | "wallet";
@@ -60,7 +59,7 @@ const SetupContext = createContext<{
 } | null>(null);
 
 export function PocketModeProvider({ children }: { children: React.ReactNode }) {
-  const { address: wallet, isConnected } = useAccount();
+  const { address: wallet } = useAccount();
   const { signMessageAsync } = useSignMessage();
   const local = useSyncExternalStore(subscribeLocal, getLocalSnapshot, getLocalServerSnapshot);
   const [mode, setMode] = useState<SignerMode>("external");
@@ -76,13 +75,11 @@ export function PocketModeProvider({ children }: { children: React.ReactNode }) 
 
   useEffect(() => {
     if (!local.ready) return;
-    const saved = sessionStorage.getItem(MODE_KEY);
-    if (saved === "local" || saved === "external") {
-      setMode(saved);
-      return;
+    if (local.saved || local.unlocked) {
+      setMode("local");
+      sessionStorage.setItem(MODE_KEY, "local");
     }
-    if (local.saved && !isConnected) setMode("local");
-  }, [local.ready, local.saved, isConnected]);
+  }, [local.ready, local.saved, local.unlocked]);
 
   function choose(next: SignerMode) {
     setMode(next);
@@ -236,7 +233,7 @@ export function PocketControls() {
           onClick={() => {
             if (setup.open) setup.setOpen(false);
             else {
-              setup.setView(pocket.local.saved ? "wallet" : "create");
+              setup.setView(pocket.local.saved ? "create" : "create");
               setup.setOpen(true);
             }
           }}
@@ -260,9 +257,8 @@ export function PocketControls() {
       ) : null}
       {setup.open ? (
         <Card title="Account setup">
-          <p className="text-sm text-muted">
-            A connected wallet and a private pocket are separate accounts with separate balances. Switching does not move funds.
-            A hardware wallet keeps the key off this page. Review each signature request before you approve.
+          <p className="text-sm text-secondary">
+            Create a pocket on this device, or import a .vpvault backup. A hardware wallet is only used later, inside Top up.
           </p>
           {pocket.mode === "local" && pocket.local.unlocked ? (
             <div className="grid gap-3">
@@ -318,21 +314,19 @@ export function PocketControls() {
             </div>
           ) : null}
           {!showInlineUnlock && pocket.local.saved && !pocket.local.unlocked ? <UnlockFields onDone={() => setup.setOpen(false)} /> : null}
-          <div className="flex flex-wrap gap-2">
-            {(["create", "import", "wallet"] as const).map((view) => (
+          <div className="flex flex-wrap gap-1 rounded-lg bg-surface-2 p-1">
+            {(["create", "import"] as const).map((view) => (
               <button
                 key={view}
                 type="button"
-                className={`min-h-11 rounded-full px-3 text-sm ${setup.view === view ? "bg-accent text-accent-ink" : "border border-line"}`}
+                className={`seg flex-1 ${setup.view === view ? "seg-on" : ""}`}
                 onClick={() => setup.setView(view)}
               >
-                {view === "create" ? "Create pocket" : view === "import" ? "Import .vpvault" : "Connect wallet"}
+                {view === "create" ? "Create pocket" : "Import .vpvault"}
               </button>
             ))}
           </div>
-          {setup.view === "create" ? <CreatePocketForm onDone={() => setup.setOpen(false)} /> : null}
-          {setup.view === "import" ? <ImportPocketForm onDone={() => setup.setOpen(false)} /> : null}
-          {setup.view === "wallet" ? <WalletSetup onDone={() => setup.setOpen(false)} /> : null}
+          {setup.view === "import" ? <ImportPocketForm onDone={() => setup.setOpen(false)} /> : <CreatePocketForm onDone={() => setup.setOpen(false)} />}
           {error ? <Notice tone="danger">{error}</Notice> : null}
         </Card>
       ) : null}
@@ -389,14 +383,11 @@ export function UnlockPocketCard() {
       </p>
       <UnlockFields />
       <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-        <button type="button" className="min-h-11 text-muted underline" onClick={() => pocket.openSetup("import")}>
+        <button type="button" className="h-10 text-secondary" onClick={() => pocket.openSetup("import")}>
           Import a different .vpvault
         </button>
-        <button type="button" className="min-h-11 text-muted underline" onClick={() => pocket.openSetup("create")}>
+        <button type="button" className="h-10 text-secondary" onClick={() => pocket.openSetup("create")}>
           Create a new pocket
-        </button>
-        <button type="button" className="min-h-11 text-muted underline" onClick={() => pocket.openSetup("wallet")}>
-          Use connected wallet
         </button>
       </div>
     </Card>
@@ -449,7 +440,7 @@ function CreatePocketForm({ onDone }: { onDone: () => void }) {
         {again.length > 0 && again !== passphrase ? <p className="mt-1 text-sm text-danger">Passphrases do not match.</p> : null}
       </Field>
       <Primary disabled={pocket.local.busy || !ready} type="submit">
-        {pocket.local.busy ? "Unlocking…" : "Create private pocket"}
+        {pocket.local.busy ? "Creating…" : "Create pocket"}
       </Primary>
       {error ? <Notice tone="danger">{error}</Notice> : null}
     </form>
@@ -527,37 +518,99 @@ function ImportPocketForm({ onDone }: { onDone: () => void }) {
   );
 }
 
-function WalletSetup({ onDone }: { onDone: () => void }) {
+export function PocketOnboarding({ onDone }: { onDone?: () => void }) {
   const pocket = useActivePocket();
-  const { isConnected } = useAccount();
-  const [ack, setAck] = useState(false);
+  const [picked, setPicked] = useState<"unlock" | "create" | "import" | null>(null);
+  const panel = picked ?? (pocket.local.saved && !pocket.local.unlocked ? "unlock" : "create");
+  const done = onDone ?? (() => undefined);
 
-  function useWallet() {
-    if (pocket.local.saved && !ack) return;
-    pocket.choose("external");
-    if (!isConnected) window.dispatchEvent(new Event(OPEN_WALLET));
-    onDone();
+  return (
+    <div className="rounded-xl border border-line bg-surface p-5 sm:p-6">
+      {panel === "unlock" ? (
+        <div className="grid gap-3">
+          <div>
+            <h2 className="text-base font-medium">Unlock pocket</h2>
+            <p className="mt-1 text-sm text-secondary">
+              {pocket.local.savedAddress ? `Private pocket ${shortAddress(pocket.local.savedAddress)}.` : "A pocket is saved on this device."} One passphrase opens it.
+            </p>
+          </div>
+          <UnlockFields onDone={done} />
+          <div className="flex flex-wrap gap-4 text-sm">
+            <button type="button" className="h-10 text-secondary" onClick={() => setPicked("import")}>Import a different .vpvault</button>
+            <button type="button" className="h-10 text-secondary" onClick={() => setPicked("create")}>Create a new pocket</button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-4">
+          <div className="flex gap-1 rounded-lg bg-surface-2 p-1">
+            <button type="button" className={`seg flex-1 ${panel === "create" ? "seg-on" : ""}`} onClick={() => setPicked("create")}>Create pocket</button>
+            <button type="button" className={`seg flex-1 ${panel === "import" ? "seg-on" : ""}`} onClick={() => setPicked("import")}>Import .vpvault</button>
+          </div>
+          {panel === "import" ? <ImportPocketForm onDone={done} /> : <CreatePocketForm onDone={done} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function LocalBackupPanel() {
+  const pocket = useActivePocket();
+  const [downloaded, setDownloaded] = useState(false);
+  const [savedFile, setSavedFile] = useState(false);
+  const [error, setError] = useState("");
+  if (pocket.mode !== "local" || !pocket.local.unlocked || pocket.local.backupConfirmed) return null;
+
+  async function run(action: () => Promise<void>) {
+    setError("");
+    try {
+      await action();
+    } catch (reason) {
+      setError(messageFrom(reason));
+    }
   }
 
   return (
     <div className="grid gap-3">
-      <p className="text-sm text-muted">
-        Connect Wallet stays a separate account. It does not unlock the private pocket and it does not move that balance.
+      <p className="text-sm text-secondary">
+        Download the .vpvault file before a receive address is shown. This browser can clear the saved pocket. The download is the copy that moves with you.
       </p>
-      {pocket.local.saved ? (
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1" checked={ack} onChange={(event) => setAck(event.target.checked)} />
-          Continue with the connected wallet. The saved private pocket stays in this browser.
-        </label>
-      ) : (
-        <p className="text-sm text-muted">Use the wallet button in the header. Signing stays in the wallet.</p>
-      )}
-      <button type="button" className="min-h-11 w-fit rounded-full border border-line px-3 text-sm" disabled={pocket.local.saved && !ack} onClick={useWallet}>
-        Use connected wallet
+      <button
+        type="button"
+        className="h-10 w-fit rounded-lg border border-line px-3 text-sm"
+        onClick={() =>
+          run(async () => {
+            const file = await exportLocalVault();
+            downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
+            setDownloaded(true);
+          })
+        }
+      >
+        Download .vpvault
       </button>
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-1"
+          disabled={!downloaded}
+          checked={savedFile}
+          onChange={(event) => {
+            if (!event.target.checked) {
+              setSavedFile(false);
+              return;
+            }
+            void run(async () => {
+              await confirmLocalBackup();
+              setSavedFile(true);
+            });
+          }}
+        />
+        I saved the .vpvault file outside this browser.
+      </label>
+      {error ? <Notice tone="danger">{error}</Notice> : null}
     </div>
   );
 }
+
 
 export function LocalBackupNote() {
   const pocket = useActivePocket();

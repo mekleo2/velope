@@ -1,19 +1,25 @@
 @import "tailwindcss";
 
 @theme inline {
-  --color-bg: #121610;
-  --color-surface: #1c2318;
-  --color-surface-2: #263024;
-  --color-fg: #f4f1e8;
-  --color-muted: #b7b1a3;
-  --color-accent: #e0a43a;
-  --color-accent-ink: #1c1406;
-  --color-line: #364032;
-  --color-danger: #e07a6a;
-  --color-ok: #9bc48a;
-  --font-sans: var(--font-figtree), ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
-  --radius-card: 1.25rem;
+  --color-bg: #090a0b;
+  --color-rail: #0e1012;
+  --color-surface: #141619;
+  --color-surface-2: #1b1e23;
+  --color-hover: #22262c;
+  --color-fg: #f4f4f5;
+  --color-secondary: #949ba4;
+  --color-muted: #636a73;
+  --color-accent: #d4af6a;
+  --color-accent-hover: #dfbe7d;
+  --color-accent-ink: #090a0b;
+  --color-line: rgba(255, 255, 255, 0.08);
+  --color-danger: #f87171;
+  --color-warn: #f59e0b;
+  --color-ok: #34d399;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+  --font-display: var(--font-instrument), ui-serif, Georgia, serif;
+  --radius-card: 12px;
 }
 
 @layer base {
@@ -21,40 +27,34 @@
   html, body { min-height: 100%; }
   body {
     margin: 0;
-    background:
-      radial-gradient(1200px 500px at 90% -10%, color-mix(in srgb, var(--color-accent) 16%, transparent), transparent 60%),
-      var(--color-bg);
+    background: var(--color-bg);
     color: var(--color-fg);
     font-family: var(--font-sans);
     line-height: 1.5;
   }
   button,
-summary,
-a.min-h-11,
-label.inline-flex,
-label.cursor-pointer {
-  cursor: pointer;
-  transition: transform 150ms ease, border-color 150ms ease, background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
-}
-button:disabled { cursor: default; }
-button:not(:disabled):hover,
-summary:hover,
-a.min-h-11:hover,
-label.inline-flex:hover,
-label.cursor-pointer:hover {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--color-fg) 42%, var(--color-line));
-  box-shadow: 0 6px 16px color-mix(in srgb, black 28%, transparent);
-}
-button:not(:disabled):active,
-summary:active,
-a.min-h-11:active,
-label.inline-flex:active,
-label.cursor-pointer:active {
-  transform: scale(0.97);
-  box-shadow: none;
-}
-  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  summary,
+  a,
+  label.cursor-pointer {
+    cursor: pointer;
+  }
+  button:disabled { cursor: default; }
+  button,
+  summary,
+  a,
+  label.cursor-pointer {
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+  button:not(:disabled):active,
+  summary:active,
+  a:active {
+    transform: scale(0.98);
+  }
+  :focus-visible {
+    outline: 2px solid rgba(212, 175, 106, 0.45);
+    outline-offset: 2px;
+  }
+  .font-mono { font-variant-numeric: tabular-nums; }
 }
 
 body[data-discreet="on"] .discreet {
@@ -64,6 +64,39 @@ body[data-discreet="on"] .discreet {
 
 @utility display {
   font-family: var(--font-display);
-  font-weight: 560;
+  font-weight: 400;
   letter-spacing: -0.03em;
+}
+
+@utility seg {
+  display: inline-flex;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  padding: 0 12px;
+  font-size: 14px;
+  line-height: 1;
+  color: #949ba4;
+  background: transparent;
+}
+
+@utility seg-on {
+  background: #22262c;
+  color: #f4f4f5;
+  border-color: rgba(212, 175, 106, 0.4);
+}
+
+@utility tag {
+  display: inline-flex;
+  height: 24px;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
 }

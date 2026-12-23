@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useAccount } from "wagmi";
-import { Notice } from "@/components/kit";
+import { Notice } from "@/components/ui";
 import { RefreshButton } from "@/components/feedback";
 import { useActivePocket } from "@/components/pocket-mode";
 import { apiGet, ensureSession, messageFrom } from "@/lib/client/api";
@@ -114,10 +114,11 @@ export function PocketBalances() {
   }, [address, pocket.sessionStatus, pocket.mode]);
 
   return (
-    <div className="rounded-card border border-line bg-surface-2 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="display text-xl">Pocket balances</h2>
+    <div className="rounded-xl border border-line bg-surface p-5">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-base font-medium">Pocket balances</h2>
         <RefreshButton
+          compact
           updatedAt={updatedAt}
           onRefresh={async () => {
             await load();
@@ -125,10 +126,18 @@ export function PocketBalances() {
           }}
         />
       </div>
-      <ul className="mt-3 space-y-1 text-sm">
-        {lines.map((line) => (
-          <li key={line} className="discreet">{line}</li>
-        ))}
+      <ul className="mt-4 divide-y divide-line">
+        {lines.map((line) => {
+          const parts = line.split(" ");
+          const symbol = parts.length > 1 && !line.startsWith("No ") && !line.startsWith("Opening") ? parts.pop() : "";
+          const amount = symbol ? parts.join(" ") : line;
+          return (
+            <li key={line} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+              <span className="text-secondary">{symbol || "Balance"}</span>
+              <span className="discreet font-mono tabular-nums">{amount}</span>
+            </li>
+          );
+        })}
       </ul>
       {error ? <Notice tone="danger">{error}</Notice> : null}
     </div>

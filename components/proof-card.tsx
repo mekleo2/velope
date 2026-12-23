@@ -170,5 +170,5 @@ export function ProofCard({
     );
   }
 
-  return <Card title="Live Mainnet Proof">{body}</Card>;
+  return <Card title="Inspect live mainnet proof">{body}</Card>;
 }

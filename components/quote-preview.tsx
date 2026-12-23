@@ -89,7 +89,7 @@ export function QuotePreview({
           <div className="mx-auto flex h-14 w-14 items-center justify-center text-ok">
             <Check />
           </div>
-          <h2 className="display mt-2 text-2xl">Payment sent</h2>
+          <h2 className="mt-2 text-xl font-medium">Payment sent</h2>
           {line ? <p className="discreet mt-2 text-sm">{line}</p> : null}
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Link href={receiptHref} className="inline-flex min-h-11 items-center rounded-full border border-line px-4 text-sm" onClick={() => onDone?.()}>
@@ -109,7 +109,7 @@ export function QuotePreview({
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" onClick={() => dismiss?.()}>
       <div className="w-full max-w-lg rounded-card border border-line bg-surface p-4" role="dialog" aria-modal="true" aria-label={signing ? "Signing and sending" : "Review before signing"} onClick={(event) => event.stopPropagation()}>
-        <h2 className="display text-2xl">{signing ? "Signing & sending…" : "Review before signing"}</h2>
+        <h2 className="text-xl font-medium">{signing ? "Signing & sending…" : "Review before signing"}</h2>
         <dl className="mt-3 grid gap-2 text-sm">
           <div className="flex justify-between gap-3">
             <dt className="text-muted">You spend</dt>

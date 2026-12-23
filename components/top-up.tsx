@@ -57,10 +57,14 @@ export function TopUpCard({
   depositAddress,
   pocketAddress,
   tokens,
+  mode,
+  bare = false,
 }: {
   depositAddress: `0x${string}`;
   pocketAddress: string;
   tokens: TokenInfo[];
+  mode?: "bsc" | "private";
+  bare?: boolean;
 }) {
   const { address: wallet, isConnected, chainId } = useAccount();
   const { disconnect } = useDisconnect();
@@ -68,7 +72,7 @@ export function TopUpCard({
   const { sendTransactionAsync } = useSendTransaction();
   const { writeContractAsync } = useWriteContract();
   const { signMessageAsync } = useSignMessage();
-  const [source, setSource] = useState<"bsc" | "private">("bsc");
+  const [source, setSource] = useState<"bsc" | "private">(mode ?? "bsc");
   const [symbol, setSymbol] = useState<TopUpAsset>("USDC");
   const [amount, setAmount] = useState("");
   const [holdings, setHoldings] = useState<WalletHolding[]>([]);
@@ -80,6 +84,10 @@ export function TopUpCard({
   const [txHash, setTxHash] = useState("");
   const [privateDone, setPrivateDone] = useState(false);
   const [pendingNote, setPendingNote] = useState("");
+
+  useEffect(() => {
+    if (mode) setSource(mode);
+  }, [mode]);
 
   useEffect(() => {
     if (!wallet) {
@@ -369,19 +377,27 @@ export function TopUpCard({
     }
   }
 
-  return (
-    <Card title="Top up from wallet">
-      {isConnected && wallet ? (
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={`min-h-11 rounded-full px-3 text-sm ${source === "bsc" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setSource("bsc")}>
-            From BSC wallet
-          </button>
-          <button type="button" className={`min-h-11 rounded-full px-3 text-sm ${source === "private" ? "bg-accent text-accent-ink" : "border border-line"}`} onClick={() => setSource("private")}>
+  const body = (
+    <>
+      {mode ? null : isConnected && wallet ? (
+        <div className="flex flex-wrap gap-1 rounded-lg bg-surface-2 p-1">
+          <button type="button" className={`seg flex-1 ${source === "private" ? "seg-on" : ""}`} onClick={() => setSource("private")}>
             From private balance (0 gas)
+          </button>
+          <button type="button" className={`seg flex-1 ${source === "bsc" ? "seg-on" : ""}`} onClick={() => setSource("bsc")}>
+            From BSC wallet
           </button>
         </div>
       ) : null}
-      {source === "private" && isConnected && wallet ? (
+      {source === "private" ? (
+        !isConnected || !wallet ? (
+          <div className="grid gap-3">
+            <p className="text-sm text-secondary">Connect the main wallet to move its private balance into this pocket. No BSC gas.</p>
+            <Primary type="button" onClick={() => window.dispatchEvent(new Event("velope-open-wallet"))}>
+              Connect wallet
+            </Primary>
+          </div>
+        ) : (
         <div className="grid gap-3">
           {sameAccount ? <Notice tone="danger">The connected wallet and the private pocket are the same address.</Notice> : null}
           {!signedIn ? (
@@ -439,12 +455,13 @@ export function TopUpCard({
               </Primary>
               {privateDone ? <p className="text-sm text-ok">Transferred privately (0 BSC gas)</p> : null}
               {pendingNote ? <Notice>{pendingNote}</Notice> : null}
-              <button type="button" className="min-h-11 w-fit rounded-full border border-line px-3 text-sm" onClick={() => disconnect()}>
+              <button type="button" className="h-10 w-fit rounded-lg border border-line px-3 text-sm" onClick={() => disconnect()}>
                 Disconnect main wallet
               </button>
             </>
           )}
         </div>
+        )
       ) : (
         <>
       <Notice>
@@ -515,6 +532,8 @@ export function TopUpCard({
         </>
       )}
       {error ? <Notice tone="danger">{error}</Notice> : null}
-    </Card>
+    </>
   );
+  if (bare) return <div className="grid gap-4">{body}</div>;
+  return <Card title="Top up from wallet">{body}</Card>;
 }

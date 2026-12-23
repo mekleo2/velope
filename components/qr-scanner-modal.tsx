@@ -100,7 +100,7 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-label="Scan QR">
       <div className="grid w-full max-w-md gap-3 rounded-card border border-line bg-surface p-4">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="display text-2xl">Scan QR</h2>
+          <h2 className="text-base font-medium">Scan QR</h2>
           <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => { stopStream(scanner.current); onClose(); }}>
             Close
           </button>
