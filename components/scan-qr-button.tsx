@@ -1,9 +1,10 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const QrScannerModal = dynamic(() => import("@/components/qr-scanner-modal").then((mod) => mod.QrScannerModal), { ssr: false });
+const SyncQrModal = dynamic(() => import("@/components/sync-qr-modal").then((mod) => mod.SyncQrModal), { ssr: false });
 
 function Viewfinder() {
   return (
@@ -16,7 +17,14 @@ function Viewfinder() {
 
 export function ScanQrButton({ compact = false }: { compact?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
   const [scanKey, setScanKey] = useState(0);
+
+  useEffect(() => {
+    const openSync = () => setSyncOpen(true);
+    window.addEventListener("velope-open-sync-qr", openSync);
+    return () => window.removeEventListener("velope-open-sync-qr", openSync);
+  }, []);
   return (
     <>
       <button
@@ -33,6 +41,7 @@ export function ScanQrButton({ compact = false }: { compact?: boolean }) {
         {compact ? null : "Scan QR"}
       </button>
       {open ? <QrScannerModal key={scanKey} onClose={() => setOpen(false)} /> : null}
+      {syncOpen ? <SyncQrModal onClose={() => setSyncOpen(false)} /> : null}
     </>
   );
 }

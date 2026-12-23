@@ -17,6 +17,7 @@ const LEGACY_KEYS = ["cipher", "iterations", "iv", "kdf", "salt", "v"];
 const MODERN_KEYS = ["cipher", "format", "iterations", "iv", "kdf", "kind", "salt", "v"];
 const HISTORY_KEYS = ["activity", "contacts", "links"];
 const POCKET_KEYS = ["activity", "address", "backupConfirmed", "backupDirty", "contacts", "createdAt", "links", "privateKeyHex"];
+const POCKET_OPTIONAL = ["formatVersion", "stateHash"];
 const ACTIVITY_KEYS = ["amount", "assetId", "counterparty", "createdAt", "depositAddress", "id", "kind", "memo", "privateKey", "signedQuote", "status", "statusPayload", "symbol", "txHash"];
 const CONTACT_KEYS = ["address", "chain", "id", "label", "note"];
 const KINDS = new Set<ActivityKind>(["shield", "topup", "swap", "payout", "receive", "cash"]);
@@ -51,6 +52,8 @@ export type PocketPayload = {
   contacts: ContactRecord[];
   activity: ActivityRecord[];
   links: ActivityRecord[];
+  formatVersion?: 3;
+  stateHash?: string;
 };
 
 export function assertVaultFilename(name: string) {
@@ -93,6 +96,12 @@ export function parseVaultJson(text: string): unknown {
 function exactKeys(value: Record<string, unknown>, allowed: string[]) {
   const keys = Object.keys(value).sort();
   return keys.length === allowed.length && keys.every((key, index) => key === allowed[index]);
+}
+
+function keysAllowed(value: Record<string, unknown>, required: string[], optional: string[]) {
+  const keys = Object.keys(value);
+  const allowed = new Set([...required, ...optional]);
+  return required.every((key) => Object.prototype.hasOwnProperty.call(value, key)) && keys.every((key) => allowed.has(key));
 }
 
 export function b64ToBytes(value: string) {
@@ -369,7 +378,7 @@ export function validateHistoryPayload(value: unknown): HistoryPayload {
 }
 
 export function validatePocketPayload(value: unknown): PocketPayload {
-  if (!plainObject(value) || !exactKeys(value, POCKET_KEYS)) throw new Error(VAULT_FILE_ERROR);
+  if (!plainObject(value) || !keysAllowed(value, POCKET_KEYS, POCKET_OPTIONAL)) throw new Error(VAULT_FILE_ERROR);
   if (typeof value.privateKeyHex !== "string" || !/^0x[a-fA-F0-9]{64}$/.test(value.privateKeyHex)) throw new Error(VAULT_FILE_ERROR);
   const privateKeyHex = value.privateKeyHex as `0x${string}`;
   const derived = privateKeyToAccount(privateKeyHex).address;
@@ -377,6 +386,16 @@ export function validatePocketPayload(value: unknown): PocketPayload {
   const createdAt = safeText(value.createdAt, 40, "text");
   if (Number.isNaN(Date.parse(createdAt))) throw new Error(VAULT_FILE_ERROR);
   if (typeof value.backupConfirmed !== "boolean" || typeof value.backupDirty !== "boolean") throw new Error(VAULT_FILE_ERROR);
+  let formatVersion: 3 | undefined;
+  if (Object.prototype.hasOwnProperty.call(value, "formatVersion")) {
+    if (value.formatVersion !== 3) throw new Error(VAULT_FILE_ERROR);
+    formatVersion = 3;
+  }
+  let stateHash: string | undefined;
+  if (Object.prototype.hasOwnProperty.call(value, "stateHash")) {
+    if (typeof value.stateHash !== "string" || !/^[a-f0-9]{64}$/.test(value.stateHash)) throw new Error(VAULT_FILE_ERROR);
+    stateHash = value.stateHash;
+  }
   return {
     privateKeyHex,
     address: derived,
@@ -386,6 +405,8 @@ export function validatePocketPayload(value: unknown): PocketPayload {
     contacts: recordList(value.contacts, contactRecord),
     activity: recordList(value.activity, activityRecord),
     links: recordList(value.links, activityRecord),
+    ...(formatVersion ? { formatVersion } : {}),
+    ...(stateHash ? { stateHash } : {}),
   };
 }
 

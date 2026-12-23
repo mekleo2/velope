@@ -9,10 +9,11 @@ import { useDiscreet } from "@/components/discreet";
 import { useActivePocket } from "@/components/pocket-mode";
 import { ScanQrButton } from "@/components/scan-qr-button";
 import { WalletHost } from "@/components/wallet-host";
+import { localBackupCopy } from "@/lib/client/pocketSync";
 
 const NAV = [
   { href: "/receive", label: "Receive", icon: ArrowDownLeft },
-  { href: "/pay", label: "Pay out", short: "Pay", icon: ArrowUpRight },
+  { href: "/pay", label: "Pay", icon: ArrowUpRight },
   { href: "/swap", label: "Swap", icon: ArrowLeftRight },
   { href: "/activity", label: "Activity", icon: ScrollText },
 ] as const;
@@ -74,6 +75,7 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
   const [menu, setMenu] = useState(false);
   const title = TITLES[pathname] ?? ["Velope", "Private pocket"];
   const unlocked = pocket.local.unlocked && Boolean(pocket.local.address);
+  const backupNote = unlocked && localBackupCopy(pocket.local).tone === "warn" ? localBackupCopy(pocket.local).text : "";
 
   useEffect(() => {
     if (!pocket.local.ready || pocket.local.unlocked) return;
@@ -114,7 +116,7 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
             <BadgeCheck size={18} strokeWidth={1.5} />
             Proof & Verify
           </Link>
-          <PocketStatus unlocked={unlocked} backupDirty={pocket.local.backupDirty && pocket.local.backupConfirmed} busy={pocket.local.busy} failed={pocket.sessionStatus === "failed"} onLock={lock} onRetry={pocket.retrySession} address={pocket.local.address} />
+          <PocketStatus unlocked={unlocked} backupNote={backupNote} busy={pocket.local.busy} failed={pocket.sessionStatus === "failed"} onLock={lock} onRetry={pocket.retrySession} address={pocket.local.address} />
         </div>
       </aside>
       <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-line bg-bg/90 px-4 backdrop-blur sm:px-6 lg:px-8">
@@ -139,7 +141,7 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
       </header>
       {menu ? (
         <div className="border-b border-line bg-rail px-4 py-3 lg:hidden">
-          <PocketStatus unlocked={unlocked} backupDirty={pocket.local.backupDirty && pocket.local.backupConfirmed} busy={pocket.local.busy} failed={pocket.sessionStatus === "failed"} onLock={lock} onRetry={pocket.retrySession} address={pocket.local.address} />
+          <PocketStatus unlocked={unlocked} backupNote={backupNote} busy={pocket.local.busy} failed={pocket.sessionStatus === "failed"} onLock={lock} onRetry={pocket.retrySession} address={pocket.local.address} />
           <div className="mt-2 flex items-center justify-between">
             <CafeToggle />
             <Link href="/verify" className="text-sm text-secondary" onClick={() => setMenu(false)}>Proof & Verify</Link>
@@ -156,7 +158,7 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
           return (
             <Link key={item.href} href={item.href} className={`flex flex-1 flex-col items-center justify-center gap-1 text-[11px] ${active ? "text-fg" : "text-muted"}`}>
               <Icon size={18} strokeWidth={1.5} />
-              {"short" in item ? item.short : item.label}
+              {item.label}
             </Link>
           );
         })}
@@ -168,22 +170,28 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
 function CafeToggle() {
   const { on, toggle } = useDiscreet();
   return (
-    <button
-      type="button"
-      className={`inline-flex h-10 items-center gap-2 rounded-lg border px-3 text-sm ${on ? "seg-on" : "border-line text-secondary"}`}
-      onClick={toggle}
-      aria-pressed={on}
-    >
-      <Coffee size={16} strokeWidth={1.5} />
-      <span className="hidden lg:inline">{on ? "Café on" : "Café mode"}</span>
-    </button>
+    <span className="group relative">
+      <button
+        type="button"
+        className={`inline-flex h-10 items-center gap-2 rounded-lg border px-3 text-sm ${on ? "seg-on" : "border-line text-secondary"}`}
+        onClick={toggle}
+        aria-pressed={on}
+        aria-describedby="cafe-mode-tip"
+      >
+        <Coffee size={16} strokeWidth={1.5} />
+        <span className="hidden lg:inline">{on ? "Café on" : "Café mode"}</span>
+      </button>
+      <span id="cafe-mode-tip" role="tooltip" className="pointer-events-none absolute right-0 top-full z-30 mt-2 hidden w-56 rounded-lg border border-white/10 bg-[#141619] p-2 text-left text-xs text-secondary group-focus-within:block group-hover:block">
+        Hides balances, amounts, and addresses on this screen.
+      </span>
+    </span>
   );
 }
 
 function PocketStatus({
   unlocked,
   address,
-  backupDirty,
+  backupNote,
   busy,
   failed,
   onLock,
@@ -191,7 +199,7 @@ function PocketStatus({
 }: {
   unlocked: boolean;
   address?: string | null;
-  backupDirty: boolean;
+  backupNote: string;
   busy: boolean;
   failed: boolean;
   onLock: () => void;
@@ -212,10 +220,9 @@ function PocketStatus({
           </Link>
         )}
       </div>
-      {backupDirty ? (
-        <Link href="/activity" className="mt-2 inline-flex items-center gap-1.5 text-xs text-warn">
-          <span className="h-1.5 w-1.5 rounded-full bg-warn" />
-          Backup outdated
+      {backupNote ? (
+        <Link href="/activity" className="mt-2 block text-xs text-warn">
+          {backupNote}
         </Link>
       ) : null}
       {failed ? (

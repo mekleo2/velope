@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { createPublicClient, fallback, http, isAddress } from "viem";
 import { bsc } from "viem/chains";
 import { useAccount } from "wagmi";
@@ -16,12 +17,17 @@ import { Field, Notice, Primary, Segmented, Shell, inputClass } from "@/componen
 import { apiGet, messageFrom } from "@/lib/client/api";
 import { passphraseAccepted } from "@/lib/client/passphrase";
 import { exportLocalVault, listLocalActivity, listLocalContacts, listLocalLinks, peekLocalKey, saveLocalActivity, saveLocalContact, saveLocalLink } from "@/lib/client/localPocket";
-import { buildReceiptPdf, downloadBlob } from "@/lib/client/pdf";
+import { buildReceiptPdf, downloadBlob, offerVaultFile } from "@/lib/client/pdf";
+import { localBackupCopy } from "@/lib/client/pocketSync";
+import { PAYOUT_CHAINS } from "@/lib/client/suite";
 import { ACTIVITY_REFRESH, humanActivityAmount } from "@/lib/client/pocket";
 import { readUnlockSignature } from "@/lib/client/session";
 import { exportVault, importVault, listActivity, listCashLinks, listContacts, saveActivity, saveCashLink, saveContact } from "@/lib/client/vault";
 import { isPocketEnvelope } from "@/lib/client/vaultFile";
 import type { ActivityRecord, ContactRecord } from "@/lib/types";
+
+const SyncQrModal = dynamic(() => import("@/components/sync-qr-modal").then((mod) => mod.SyncQrModal), { ssr: false });
+const QrScannerModal = dynamic(() => import("@/components/qr-scanner-modal").then((mod) => mod.QrScannerModal), { ssr: false });
 
 const OPEN_STATUS = new Set(["PROCESSING", "PENDING_DEPOSIT", "KNOWN_DEPOSIT_TX"]);
 const FINAL_STATUS = new Set(["SUCCESS", "REFUNDED", "FAILED"]);
@@ -101,6 +107,8 @@ export default function ActivityPage() {
   const [claimed, setClaimed] = useState<Record<string, boolean>>({});
   const [reveal, setReveal] = useState(false);
   const [revealed, setRevealed] = useState("");
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
   const discreet = useDiscreet();
   const exportReady = passphraseAccepted(exportPass) && exportPass === exportAgain;
 
@@ -244,14 +252,14 @@ export default function ActivityPage() {
     hidePasswords();
     try {
       const file = await exportLocalVault();
-      downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
+      await offerVaultFile(file);
     } catch (reason) {
       setError(messageFrom(reason));
     }
   }
 
   const pocketAddress = pocket.address ?? pocket.local.address;
-  const backupReady = pocket.mode === "local" && pocket.local.backupConfirmed && !pocket.local.backupDirty;
+  const backup = localBackupCopy(pocket.local);
   const secondary = "h-8 rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-xs hover:bg-[#22262C]";
 
   return (
@@ -260,12 +268,13 @@ export default function ActivityPage() {
         <div className="grid gap-4 lg:col-span-7">
           <section className="rounded-xl border border-line bg-surface p-5 sm:p-6">
             <Segmented
+              nowrap
               value={tab}
               onChange={(id) => setTab(id === "contacts" ? "contacts" : id === "vault" ? "vault" : "transactions")}
               options={[
                 { id: "transactions", label: "Transactions" },
                 { id: "contacts", label: "Contacts" },
-                { id: "vault", label: "Vault & Backup" },
+                { id: "vault", label: "Vault & Backup", short: "Vault" },
               ]}
             />
             {tab === "transactions" ? (
@@ -333,7 +342,11 @@ export default function ActivityPage() {
                   <input className={inputClass} value={contactAddress} onChange={(event) => setContactAddress(event.target.value)} />
                 </Field>
                 <Field label="Chain">
-                  <input className={inputClass} value={contactChain} onChange={(event) => setContactChain(event.target.value)} />
+                  <select className={inputClass} value={contactChain} onChange={(event) => setContactChain(event.target.value)}>
+                    {PAYOUT_CHAINS.map((chain) => (
+                      <option key={chain.id} value={chain.id}>{chain.label}</option>
+                    ))}
+                  </select>
                 </Field>
                 <Field label="Note">
                   <input className={`${inputClass} discreet`} value={contactNote} onChange={(event) => setContactNote(event.target.value)} />
@@ -360,7 +373,7 @@ export default function ActivityPage() {
                   {contacts.map((contact) => (
                     <li key={contact.id} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#1B1E23] px-3 py-2">
                       <span>{contact.label}</span>
-                      <span className="text-xs text-muted">{contact.chain}</span>
+                      <span className="text-xs text-muted">{PAYOUT_CHAINS.find((chain) => chain.id === contact.chain)?.label ?? contact.chain.toUpperCase()}</span>
                     </li>
                   ))}
                 </ul>
@@ -376,7 +389,7 @@ export default function ActivityPage() {
                       : "A connected-wallet file holds history only. Import it with that wallet. The passphrase never leaves this browser."}
                   </p>
                 </div>
-                {pocket.mode === "local" && pocket.local.backupDirty ? <p className="text-sm text-warn">Backup outdated</p> : null}
+                {pocket.mode === "local" ? <p className={`text-sm ${backup.tone === "ok" ? "text-ok" : "text-warn"}`}>{backup.text}</p> : null}
                 {pocket.mode === "local" ? (
                   <div className="flex flex-wrap gap-2">
                     <button type="button" className="inline-flex h-10 items-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover" onClick={() => void downloadPocketVault()}>
@@ -453,6 +466,36 @@ export default function ActivityPage() {
                     </div>
                   </>
                 )}
+                {pocket.mode === "local" ? (
+                  <div className="rounded-xl border border-white/10 bg-[#1B1E23] p-4">
+                    <p className="text-sm font-medium">Encrypted sync QR</p>
+                    <p className="mt-1 text-sm text-secondary">
+                      {pocket.local.unlocked
+                        ? "Move history, memos, contacts, and backup status to another device that already has this pocket unlocked. The code never contains the key. No server, database, or relay is used."
+                        : "Unlock this pocket on both devices to sync. The code never contains the key, and nothing is uploaded."}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C] disabled:cursor-not-allowed disabled:opacity-60"
+                        disabled={!pocket.local.unlocked}
+                        onClick={() => setSyncOpen(true)}
+                      >
+                        Show sync QR
+                      </button>
+                      <button
+                        type="button"
+                        className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C] disabled:cursor-not-allowed disabled:opacity-60"
+                        disabled={!pocket.local.unlocked}
+                        onClick={() => setScanOpen(true)}
+                      >
+                        Scan sync QR
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-sm text-secondary">Device sync is for a private pocket unlocked on both screens, not a connected wallet.</p>
+                )}
                 {reveal ? (
                   <div className="grid gap-2 rounded-xl border border-white/10 bg-[#1B1E23] p-3">
                     <p className="text-sm">Anyone who copies this key can move the pocket. It is not written into a receipt.</p>
@@ -484,22 +527,30 @@ export default function ActivityPage() {
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-secondary">Backup</dt>
-                <dd className={backupReady ? "text-ok" : "text-warn"}>{pocket.mode === "local" ? (backupReady ? "Up to date" : "Backup recommended") : "Wallet history"}</dd>
+                <dd className={`text-right ${pocket.mode !== "local" ? "text-secondary" : backup.tone === "ok" ? "text-ok" : "text-warn"}`}>{pocket.mode === "local" ? backup.text : "Wallet history"}</dd>
               </div>
             </dl>
-            {pocket.mode === "local" ? (
-              <button type="button" className="mt-4 inline-flex h-10 items-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover" onClick={() => void downloadPocketVault()}>
-                Export .vpvault
+            <button type="button" className="mt-4 text-sm text-secondary hover:text-fg" onClick={() => setTab("vault")}>
+              Manage in Vault →
+            </button>
+            {pocket.mode === "local" && pocket.local.unlocked ? (
+              <button
+                type="button"
+                className="mt-2 block text-sm text-secondary hover:text-fg"
+                onClick={() => {
+                  setTab("vault");
+                  setSyncOpen(true);
+                }}
+              >
+                Sync another device →
               </button>
-            ) : (
-              <button type="button" className="mt-4 h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => setTab("vault")}>
-                Export .vpvault
-              </button>
-            )}
+            ) : null}
           </section>
         </aside>
       </div>
       {proofHash ? <ProofCard userAddress={address} initialHash={proofHash} auto onClose={() => setProofHash("")} /> : null}
+      {syncOpen ? <SyncQrModal onClose={() => setSyncOpen(false)} /> : null}
+      {scanOpen ? <QrScannerModal onClose={() => setScanOpen(false)} /> : null}
     </Shell>
   );
 }

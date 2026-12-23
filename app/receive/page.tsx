@@ -72,6 +72,7 @@ export default function ReceivePage() {
   const [rail, setRail] = useState<"private" | "bsc" | "shield">("private");
   const [qr, setQr] = useState("");
   const [requestEncode, setRequestEncode] = useState<string | null>(null);
+  const [addressSlow, setAddressSlow] = useState(false);
   const autoLoaded = useRef(false);
 
   const account = address?.toLowerCase();
@@ -83,6 +84,10 @@ export default function ReceivePage() {
     apiGet("/api/tokens")
       .then((payload) => setTokens(parseTokens(payload)))
       .catch((reason) => setError(messageFrom(reason)));
+  }, []);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "topup") setTab("topup");
   }, []);
 
   useEffect(() => {
@@ -243,7 +248,6 @@ export default function ReceivePage() {
     const name = badge.blockchain.toLowerCase();
     return name === "bsc" || name === "bnb";
   });
-  const canTopUp = pocket.mode === "local" && pocket.local.unlocked && Boolean(bscReceive?.address);
   const evmNames = new Set(["eth", "ethereum", "base", "arb", "arbitrum", "bsc", "op", "optimism", "polygon", "pol", "avax", "scroll", "linea"]);
   const evmBadges = badges.filter((badge) => evmNames.has(badge.blockchain.toLowerCase()));
   const shared = evmBadges[0] ?? badges[0];
@@ -293,6 +297,27 @@ export default function ReceivePage() {
   const needsBackup = pocket.mode === "local" && pocket.local.unlocked && !pocket.local.backupConfirmed;
   const loadingAddress = !needsBackup && unlocked && !shared && !error;
 
+  useEffect(() => {
+    if (!loadingAddress) {
+      setAddressSlow(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setAddressSlow(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [loadingAddress]);
+
+  function retryReceive() {
+    autoLoaded.current = false;
+    setAddressSlow(false);
+    setError("");
+    setQr("");
+    void loadReceive().catch(() => undefined);
+  }
+
+  function shortPocket(value: string) {
+    return `${value.slice(0, 6)}…${value.slice(-4)}`;
+  }
+
   return (
     <Shell>
       <div className="grid items-start gap-6 lg:grid-cols-12">
@@ -322,13 +347,22 @@ export default function ReceivePage() {
                   value={rail}
                   onChange={(id) => setRail(id as "private" | "bsc" | "shield")}
                   options={[
-                    { id: "private", label: "Private balance (0 gas)" },
+                    { id: "private", label: "Private balance (0 gas)", short: "Private (0 gas)" },
                     { id: "bsc", label: "BSC wallet" },
                     { id: "shield", label: "Self-shield" },
                   ]}
                 />
                 {rail === "shield" ? (
                   <div className="grid gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {wallet.address ? (
+                        <span className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-[#1B1E23] px-2.5 font-mono text-xs">{shortPocket(wallet.address)}</span>
+                      ) : (
+                        <button type="button" className="h-10 rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-sm hover:bg-[#22262C]" onClick={() => window.dispatchEvent(new Event("velope-open-wallet"))}>
+                          Connect wallet
+                        </button>
+                      )}
+                    </div>
                     <p className="text-sm text-secondary">
                       A fresh one-time quote keeps repeated top-ups off the shared receive address. Refunds go back to this wallet if the deposit fails. The BSC transfer stays public.
                     </p>
@@ -354,16 +388,36 @@ export default function ReceivePage() {
                     <Primary disabled={!address || busy} onClick={shield}>Shield into the pocket</Primary>
                     <Notice>If the bridge minimum is higher, the error is shown here instead of a failed silent send.</Notice>
                   </div>
-                ) : canTopUp && bscReceive ? (
-                  <TopUpCard
-                    mode={rail === "private" ? "private" : "bsc"}
-                    bare
-                    depositAddress={bscReceive.address as `0x${string}`}
-                    pocketAddress={address ?? pocket.local.address ?? ""}
-                    tokens={tokens}
-                  />
+                ) : address ? (
+                  <div className="grid gap-3">
+                    {rail === "bsc" && !bscReceive?.address ? (
+                      <>
+                        <Notice tone={error ? "danger" : "neutral"}>
+                          {needsBackup
+                            ? "Confirm the .vpvault backup on Receive before the shared deposit address is available."
+                            : error
+                              ? error
+                              : addressSlow
+                                ? "The shared BSC deposit address is taking longer than expected."
+                                : "Loading deposit address..."}
+                        </Notice>
+                        {!needsBackup && (error || addressSlow) ? (
+                          <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={retryReceive}>
+                            Retry
+                          </button>
+                        ) : null}
+                      </>
+                    ) : null}
+                    <TopUpCard
+                      mode={rail === "private" ? "private" : "bsc"}
+                      bare
+                      depositAddress={bscReceive?.address as `0x${string}` | undefined}
+                      pocketAddress={address ?? pocket.local.address ?? ""}
+                      tokens={tokens}
+                    />
+                  </div>
                 ) : (
-                  <Notice>The shared BSC deposit address is still loading. Self-shield can create a one-time address now.</Notice>
+                  <Notice>Unlock the pocket before topping up.</Notice>
                 )}
               </div>
             ) : needsBackup ? (
@@ -371,22 +425,36 @@ export default function ReceivePage() {
             ) : (
               <div className="mt-5 grid gap-4">
                 {loadingAddress || (busy && !shared) ? (
-                  <div className="grid gap-2" aria-hidden="true">
-                    <div className="h-3 w-24 animate-pulse rounded bg-hover" />
-                    <div className="h-10 w-full animate-pulse rounded-lg bg-hover" />
+                  <div className="grid gap-2">
+                    <p className="text-sm text-secondary">{addressSlow ? "The deposit address is taking longer than expected." : "Loading deposit address..."}</p>
+                    <div className="grid gap-2" aria-hidden="true">
+                      <div className="h-3 w-24 animate-pulse rounded bg-hover" />
+                      <div className="h-10 w-full animate-pulse rounded-lg bg-hover" />
+                    </div>
+                    {addressSlow ? (
+                      <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={retryReceive}>
+                        Retry
+                      </button>
+                    ) : null}
                   </div>
                 ) : shared ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="min-w-0 break-all font-mono text-sm">{shared.address}</p>
-                    <div className="flex items-center gap-2">
-                      <CopyButton value={shared.address} />
-                      <RefreshButton compact onRefresh={loadReceive} />
+                  <div className="grid gap-2">
+                    <p className="text-xs text-muted">Shared BSC deposit address · routes into {address ? shortPocket(address) : "this pocket"}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <p className="min-w-0 break-all font-mono text-sm">{shared.address}</p>
+                      <div className="flex items-center gap-2">
+                        <CopyButton value={shared.address} />
+                        <RefreshButton compact onRefresh={loadReceive} />
+                      </div>
                     </div>
                   </div>
                 ) : (
-                  <button type="button" className="h-10 w-fit text-sm text-secondary" onClick={() => void loadReceive().catch(() => undefined)}>
-                    Try again
-                  </button>
+                  <div className="grid gap-2">
+                    <Notice tone="danger">{error || "The deposit address did not load."}</Notice>
+                    <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={retryReceive}>
+                      Retry
+                    </button>
+                  </div>
                 )}
                 {bscReceive?.address ? <RequestAmount address={bscReceive.address} onEncode={(payload) => setRequestEncode(payload)} /> : null}
                 {badges.length > 0 ? (
@@ -430,12 +498,31 @@ export default function ReceivePage() {
                 <span className="tag">Velope payment QR</span>
                 {requestLabel ? <p className="discreet text-sm text-secondary">Requesting {requestLabel} · BSC</p> : null}
               </div>
-              {qr ? (
+              {needsBackup ? (
+                <p className="text-sm text-secondary">Confirm your .vpvault backup above to reveal your receive QR.</p>
+              ) : error && !qr ? (
+                <div className="grid gap-3">
+                  <Notice tone="danger">{error}</Notice>
+                  <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={retryReceive}>
+                    Retry
+                  </button>
+                </div>
+              ) : addressSlow && !qr ? (
+                <div className="grid gap-3">
+                  <p className="text-sm text-secondary">The deposit address is taking longer than expected.</p>
+                  <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={retryReceive}>
+                    Retry
+                  </button>
+                </div>
+              ) : qr ? (
                 <QrFrame svg={qr} />
               ) : (
-                <div className="mx-auto h-[220px] w-[220px] animate-pulse rounded-xl bg-hover" />
+                <div className="grid justify-items-center gap-3">
+                  <div className="h-[220px] w-[220px] animate-pulse rounded-xl bg-hover" />
+                  <p className="text-sm text-secondary">Loading deposit address...</p>
+                </div>
               )}
-              {qrValue ? (
+              {qr && qrValue ? (
                 <div className="mt-4 flex justify-center gap-2">
                   <CopyButton value={qrValue}>{requestEncode ? "Copy link" : "Copy"}</CopyButton>
                   <button type="button" className="h-10 rounded-lg border border-line px-3 text-sm" onClick={() => void shareRequest()}>Share</button>

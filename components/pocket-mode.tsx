@@ -6,7 +6,7 @@ import { Card, Field, Notice, Primary } from "@/components/ui";
 import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
 import { VaultFilePicker, type VaultBackup } from "@/components/vault-file";
 import { useDiscreet } from "@/components/discreet";
-import { downloadBlob } from "@/lib/client/pdf";
+import { offerVaultFile } from "@/lib/client/pdf";
 import { passphraseAccepted } from "@/lib/client/passphrase";
 import { apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { signAuthPayload } from "@/lib/client/erc191";
@@ -274,13 +274,13 @@ export function PocketControls() {
                 <button
                   type="button"
                   className="min-h-11 rounded-full border border-line px-3 text-sm"
-                  onClick={() =>
-                    run(async () => {
+                  onClick={() => {
+                    setDownloaded(true);
+                    void run(async () => {
                       const file = await exportLocalVault();
-                      downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
-                      setDownloaded(true);
-                    })
-                  }
+                      await offerVaultFile(file);
+                    });
+                  }}
                 >
                   Download .vpvault
                 </button>
@@ -290,10 +290,10 @@ export function PocketControls() {
                   <p className="text-sm text-muted">
                     Download the .vpvault file before a receive address is shown. This browser can erase the saved pocket, including after about 7 days of inactivity in iOS Safari. A private window does not keep it after you close the tab. The download is the copy that moves with you. Storage on this device is not guaranteed.
                   </p>
-                  <label className="flex items-start gap-2 text-sm">
+                  <label className="flex min-h-11 w-full cursor-pointer items-center gap-3 text-sm">
                     <input
                       type="checkbox"
-                      className="mt-1"
+                      className="vault-check"
                       disabled={!downloaded}
                       checked={savedFile}
                       onChange={(event) => {
@@ -528,11 +528,15 @@ function ImportPocketForm({ onDone }: { onDone: () => void }) {
   );
 }
 
-export function PocketOnboarding({ onDone }: { onDone?: () => void }) {
+export function PocketOnboarding({ onDone, onView }: { onDone?: () => void; onView?: (view: "unlock" | "create" | "import") => void }) {
   const pocket = useActivePocket();
   const [picked, setPicked] = useState<"unlock" | "create" | "import" | null>(null);
   const panel = picked ?? (pocket.local.saved && !pocket.local.unlocked ? "unlock" : "create");
   const done = onDone ?? (() => undefined);
+
+  useEffect(() => {
+    onView?.(panel);
+  }, [onView, panel]);
 
   return (
     <div className="rounded-xl border border-line bg-surface p-5 sm:p-6">
@@ -587,20 +591,20 @@ export function LocalBackupPanel() {
       <button
         type="button"
         className="h-10 w-fit rounded-lg border border-line px-3 text-sm"
-        onClick={() =>
-          run(async () => {
+        onClick={() => {
+          setDownloaded(true);
+          void run(async () => {
             const file = await exportLocalVault();
-            downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
-            setDownloaded(true);
-          })
-        }
+            await offerVaultFile(file);
+          });
+        }}
       >
         Download .vpvault
       </button>
-      <label className="flex items-start gap-2 text-sm">
+      <label className="flex min-h-11 w-full cursor-pointer items-center gap-3 text-sm">
         <input
           type="checkbox"
-          className="mt-1"
+          className="vault-check"
           disabled={!downloaded}
           checked={savedFile}
           onChange={(event) => {

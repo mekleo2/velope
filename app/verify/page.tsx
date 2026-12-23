@@ -8,6 +8,13 @@ import { ProofCard } from "@/components/proof-card";
 import { apiPost, messageFrom } from "@/lib/client/api";
 import { humanActivityAmount } from "@/lib/client/pocket";
 
+const SAMPLE_RECEIPT = {
+  amount: "12.50",
+  symbol: "USDT",
+  chain: "bsc",
+  memo: "Sample receipt — not a live payment",
+};
+
 type Report = {
   verified: boolean;
   quoteSignature: string;
@@ -93,6 +100,18 @@ export default function VerifyPage() {
         <div className="grid gap-6 lg:col-span-7">
           <Card title="Check a payment receipt">
             <p className="text-sm text-secondary">No wallet. Paste the JSON or drop the file. The check uses the 1Click signature and the live BSC transaction.</p>
+            <button
+              type="button"
+              className="text-sm text-secondary hover:text-fg"
+              onClick={() => {
+                const sample = JSON.stringify(SAMPLE_RECEIPT, null, 2);
+                setText(sample);
+                setFilename("sample-receipt.json");
+                void check(sample);
+              }}
+            >
+              Load sample receipt
+            </button>
             <textarea
               className={`min-h-40 w-full rounded-lg border bg-surface-2 p-3 text-sm ${dragging ? "border-[rgba(212,175,106,0.45)]" : "border-line"}`}
               placeholder="Paste payment receipt JSON here, or upload / drag a .json file..."
@@ -113,7 +132,7 @@ export default function VerifyPage() {
             />
             {filename ? <p className="text-xs text-muted">Loaded: {filename}</p> : null}
             <div className="flex flex-wrap items-center gap-2">
-              <Primary onClick={() => check()}>Verify</Primary>
+              <Primary disabled={!text.trim()} onClick={() => check()}>Verify</Primary>
               <label className="inline-flex h-11 cursor-pointer items-center rounded-lg border border-white/10 bg-[#1B1E23] px-4 text-sm hover:bg-[#22262C]">
                 Upload .JSON
                 <input
@@ -171,7 +190,7 @@ export default function VerifyPage() {
               <input className={inputClass} value={exposureAddress} onChange={(event) => setExposureAddress(event.target.value)} placeholder={address ?? "0x…"} />
             </Field>
             <div className="flex flex-wrap items-center gap-3">
-              <Primary onClick={() => checkExposure()}>Check</Primary>
+              <Primary disabled={!exposureAddress.trim() && !address} onClick={() => checkExposure()}>Check</Primary>
               {address ? (
                 <button type="button" className="h-10 text-sm text-secondary" onClick={() => checkExposure(address)}>
                   Use connected wallet

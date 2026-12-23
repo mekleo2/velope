@@ -6,7 +6,7 @@ import { useActivePocket } from "@/components/pocket-mode";
 import { QuotePreview } from "@/components/quote-preview";
 import { TokenCombobox } from "@/components/token-combobox";
 import { PocketBalances } from "@/components/balances";
-import { Field, Notice, Primary, Segmented, Shell, inputClass } from "@/components/kit";
+import { Field, Notice, PercentInput, Primary, Segmented, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { findSwapToken } from "@/lib/client/invoice";
 import { formatDisplay, formatPretty, formatUnits, parseBalances, parseTokens, parseUnits, pollStatus, quoteOf, requestBalanceRefresh, signIntent, spendableBalances, BALANCE_REFRESH, type PocketBalance } from "@/lib/client/pocket";
@@ -31,6 +31,7 @@ export default function SwapPage() {
   const [weights, setWeights] = useState(defaultWeights(3));
   const [tranches, setTranches] = useState<string[]>([]);
   const [trancheIndex, setTrancheIndex] = useState(0);
+  const [balancesReady, setBalancesReady] = useState(false);
   const spendRef = useRef("");
 
   useEffect(() => {
@@ -47,6 +48,7 @@ export default function SwapPage() {
         const nextTokens = parseTokens(tokenPayload);
         setTokens(nextTokens);
         setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
+        setBalancesReady(true);
       })
       .catch((reason) => {
         if (active) setError(messageFrom(reason));
@@ -65,6 +67,7 @@ export default function SwapPage() {
         const nextTokens = parseTokens(tokenPayload);
         setTokens(nextTokens);
         setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
+        setBalancesReady(true);
       }).catch(() => undefined);
     }
     window.addEventListener(BALANCE_REFRESH, onRefresh);
@@ -186,7 +189,10 @@ export default function SwapPage() {
           {mode === "limit" ? <LimitOrderForm /> : (
             <div className="mt-5 grid gap-4">
               <div className="rounded-xl bg-[#1B1E23] p-4">
-                <p className="text-xs text-secondary">From</p>
+                <div className="flex items-center gap-2">
+                  <p className="text-xs text-secondary">From</p>
+                  {balancesReady && balances.length === 0 ? <p className="text-xs text-muted">(0 balance)</p> : null}
+                </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {quick.map(([label]) => {
                     const held = balances.find((row) => row.symbol.toUpperCase() === label);
@@ -237,7 +243,7 @@ export default function SwapPage() {
               <div className="rounded-xl border border-white/10">
                 <button type="button" className="flex h-11 w-full items-center justify-between px-3 text-sm" onClick={() => setSplitOn((value) => !value)} aria-expanded={splitOn}>
                   <span>Privacy split (Split-entry)</span>
-                  <span className="text-secondary">{splitOn ? "▴" : "▾"}</span>
+                  <span className="text-secondary">{splitOn ? "On" : "Off"}</span>
                 </button>
                 {splitOn ? (
                   <div className="grid gap-3 border-t border-white/10 p-3">
@@ -255,9 +261,9 @@ export default function SwapPage() {
                       {weights.map((weight, index) => (
                         <label key={index} className="text-xs text-muted">
                           {index + 1}
-                          <input className={`${inputClass} mt-1`} value={String(weight)} onChange={(event) => {
+                          <PercentInput value={String(weight)} onChange={(next) => {
                             setTranches([]);
-                            setWeights((current) => current.map((item, itemIndex) => itemIndex === index ? Number(event.target.value) : item));
+                            setWeights((current) => current.map((item, itemIndex) => itemIndex === index ? Number(next) : item));
                           }} />
                           <span className="mt-1 block discreet">{previews[index] ? `≈ ${previews[index]} ${sourceBalance?.symbol ?? ""}` : "—"}</span>
                         </label>

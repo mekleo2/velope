@@ -1,6 +1,6 @@
 "use client";
 
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, DragEvent } from "react";
 import { readVaultBackup, VAULT_FILE_ERROR, type VaultEnvelope } from "@/lib/client/vaultFile";
 
 export { VAULT_FILE_ERROR };
@@ -32,22 +32,36 @@ export function VaultFilePicker({
   onSelect: (backup: VaultBackup, fileName: string) => void;
   onInvalid: (message: string) => void;
 }) {
+  async function take(file: File | undefined) {
+    if (!file) return;
+    try {
+      onSelect(await readVaultBackup(file), file.name);
+    } catch (reason) {
+      onInvalid(reason instanceof Error ? reason.message : VAULT_FILE_ERROR);
+    }
+  }
+
   async function onChange(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
     const picked = input.files?.[0];
     try {
-      if (!picked) return;
-      onSelect(await readVaultBackup(picked), picked.name);
-    } catch (reason) {
-      onInvalid(reason instanceof Error ? reason.message : VAULT_FILE_ERROR);
+      await take(picked);
     } finally {
       input.value = "";
     }
   }
 
+  const drop = {
+    onDragOver: (event: DragEvent) => event.preventDefault(),
+    onDrop: (event: DragEvent) => {
+      event.preventDefault();
+      void take(event.dataTransfer.files[0]);
+    },
+  };
+
   if (fileName) {
     return (
-      <div className="flex min-h-12 items-center gap-2 rounded-full border border-ok/50 bg-surface px-3 py-1">
+      <div className="flex min-h-12 items-center gap-2 rounded-full border border-ok/50 bg-surface px-3 py-1" {...drop}>
         <span className="text-ok">
           <CheckIcon />
         </span>
@@ -61,13 +75,13 @@ export function VaultFilePicker({
   }
 
   return (
-    <div className="grid gap-1">
+    <div className="grid gap-1" {...drop}>
       <label className="flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-accent bg-surface px-4 text-sm font-medium text-accent">
         <FileIcon />
         Choose .vpvault file
         <input type="file" className="sr-only" onChange={(event) => void onChange(event)} />
       </label>
-      <p className="text-center text-xs text-muted">Tap to select from Files</p>
+      <p className="text-center text-xs text-muted">Select or drop a .vpvault file</p>
     </div>
   );
 }

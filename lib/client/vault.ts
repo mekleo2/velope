@@ -1,4 +1,5 @@
 import type { ActivityRecord, ContactRecord } from "@/lib/types";
+import { mergeActivity, mergeContacts } from "@/lib/client/pocketSync";
 import { humanActivityAmount } from "@/lib/client/pocket";
 import { assertPocketPassphrase } from "@/lib/client/passphrase";
 import {
@@ -200,13 +201,16 @@ export async function importVault(signature: Uint8Array, address: string, file: 
   }
   const opened = await openVault(file, passphrase);
   const payload = validateHistoryPayload(opened.payload);
+  const activity = mergeActivity(await listActivity(signature, address), payload.activity).merged;
+  const contacts = mergeContacts(await listContacts(signature, address), payload.contacts).merged;
+  const links = mergeActivity(await listCashLinks(signature, address), payload.links).merged;
   const key = await aesKey(signature, address);
-  const activity = await Promise.all(payload.activity.map(async (record) => {
+  const activityRows = await Promise.all(activity.map(async (record) => {
     const stored = storedRecord(record);
     return { id: stored.id, ...(await encryptBlob(key, stored)) };
   }));
-  const contacts = await Promise.all(payload.contacts.map(async (contact) => ({ id: contact.id, ...(await encryptBlob(key, contact)) })));
-  const links = await Promise.all(payload.links.map(async (record) => {
+  const contactRows = await Promise.all(contacts.map(async (contact) => ({ id: contact.id, ...(await encryptBlob(key, contact)) })));
+  const linkRows = await Promise.all(links.map(async (record) => {
     const stored = storedRecord(record);
     return { id: stored.id, ...(await encryptBlob(key, stored)) };
   }));
@@ -230,9 +234,9 @@ export async function importVault(signature: Uint8Array, address: string, file: 
       const activityStore = tx.objectStore(ACTIVITY);
       const contactStore = tx.objectStore(CONTACTS);
       const linkStore = tx.objectStore(LINKS);
-      for (const row of activity) activityStore.put(row);
-      for (const row of contacts) contactStore.put(row);
-      for (const row of links) linkStore.put(row);
+      for (const row of activityRows) activityStore.put(row);
+      for (const row of contactRows) contactStore.put(row);
+      for (const row of linkRows) linkStore.put(row);
     });
   } finally {
     db.close();

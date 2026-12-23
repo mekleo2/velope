@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { Scanner, type IScannerHandle } from "@yudiel/react-qr-scanner";
 import { BarcodeDetector } from "barcode-detector/ponyfill";
-import { apiGet } from "@/lib/client/api";
-import { parseTokens } from "@/lib/client/pocket";
+import { apiGet, messageFrom } from "@/lib/client/api";
+import { parseTokens, ACTIVITY_REFRESH } from "@/lib/client/pocket";
 import { isPaymentQr, parsePaymentQr } from "@/lib/client/paymentQr";
+import { applyLocalSync, peekLocalAddress, peekLocalKey } from "@/lib/client/localPocket";
+import { isSyncQrText, openSyncPackage, SyncInbox, syncApplyMessage } from "@/lib/client/syncQr";
 import type { TokenInfo } from "@/lib/types";
 
 function stopStream(handle: IScannerHandle | null) {
@@ -31,8 +34,13 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
   const doneRef = useRef(false);
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [error, setError] = useState("");
+  const [syncNote, setSyncNote] = useState("");
+  const [twoWay, setTwoWay] = useState(false);
+  const [paste, setPaste] = useState("");
   const [cameraError, setCameraError] = useState("");
   const [done, setDone] = useState(false);
+  const inboxRef = useRef(new SyncInbox());
+  const openingRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -51,6 +59,14 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
   }, []);
 
   useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, []);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       stopStream(scanner.current);
@@ -65,6 +81,10 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
   function finish(raw: string) {
     if (doneRef.current) return;
     const text = raw.trim();
+    if (isSyncQrText(text)) {
+      void acceptSync(text);
+      return;
+    }
     if (!tokensRef.current.length && !/^0x[a-fA-F0-9]{40}$/.test(text)) {
       setError("The token list is still loading. Try again in a moment.");
       return;
@@ -89,6 +109,45 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
     router.push(href);
   }
 
+  async function acceptSync(text: string) {
+    if (doneRef.current || openingRef.current) return;
+    const key = peekLocalKey();
+    const address = peekLocalAddress();
+    if (!key || !address) {
+      setError("Unlock this same pocket on this device, then scan the sync code.");
+      return;
+    }
+    let step: { got: number; count: number; packed: Uint8Array | null };
+    try {
+      step = inboxRef.current.push(text);
+    } catch (reason) {
+      setError(messageFrom(reason));
+      return;
+    }
+    setError("");
+    if (!step.packed) {
+      setSyncNote(`Sync code ${step.got} of ${step.count}. Keep the camera on the other screen.`);
+      return;
+    }
+    openingRef.current = true;
+    setSyncNote("Opening encrypted sync…");
+    try {
+      const payload = await openSyncPackage(step.packed, key, address);
+      const result = await applyLocalSync(payload);
+      window.dispatchEvent(new Event(ACTIVITY_REFRESH));
+      doneRef.current = true;
+      setDone(true);
+      stopStream(scanner.current);
+      setTwoWay(true);
+      setSyncNote(`${syncApplyMessage(result)} Show a sync QR on this device and scan it on the other one so both sides match.`);
+    } catch (reason) {
+      openingRef.current = false;
+      inboxRef.current.reset();
+      setSyncNote("");
+      setError(messageFrom(reason));
+    }
+  }
+
   async function onFile(file: File) {
     setError("");
     try {
@@ -107,9 +166,18 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
     }
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-label="Scan QR">
-      <div className="grid w-full max-w-md gap-3 rounded-xl border border-white/10 bg-[#141619] p-4">
+  const dialog = (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Scan QR"
+      onClick={() => {
+        stopStream(scanner.current);
+        onClose();
+      }}
+    >
+      <div className="grid max-h-[90dvh] w-full max-w-md gap-3 overflow-y-auto rounded-xl border border-white/10 bg-[#141619] p-4" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-base font-medium">Scan QR</h2>
           <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => { stopStream(scanner.current); onClose(); }}>
@@ -119,7 +187,7 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
         <div className="relative overflow-hidden rounded-xl border border-white/10 bg-black">
           {done || cameraError ? (
             <div className="flex min-h-56 items-center justify-center p-4 text-center text-sm text-muted">
-              {cameraError || "Camera stopped."}
+              {cameraError || syncNote || "Camera stopped."}
             </div>
           ) : (
             <>
@@ -160,8 +228,46 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
             }}
           />
         </label>
+        <label className="grid gap-1 text-sm text-secondary">
+          Paste a sync code
+          <textarea
+            className="min-h-16 w-full rounded-lg border border-white/10 bg-[#1B1E23] px-3 py-2 text-xs text-fg"
+            value={paste}
+            placeholder="vpsync1:…"
+            onChange={(event) => setPaste(event.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C] disabled:cursor-not-allowed disabled:opacity-60"
+          disabled={!paste.trim()}
+          onClick={() => {
+            for (const line of paste.split(/\s+/)) {
+              if (line) finish(line);
+            }
+          }}
+        >
+          Use pasted code
+        </button>
+        {twoWay ? (
+          <button
+            type="button"
+            className="h-10 rounded-lg bg-accent px-3 text-sm font-medium text-accent-ink hover:bg-accent-hover"
+            onClick={() => {
+              stopStream(scanner.current);
+              onClose();
+              window.dispatchEvent(new Event("velope-open-sync-qr"));
+            }}
+          >
+            Show sync QR back
+          </button>
+        ) : null}
+        {syncNote && !done ? <p className="text-sm text-secondary" aria-live="polite">{syncNote}</p> : null}
         {error ? <p className="text-sm text-danger">{error}</p> : null}
       </div>
     </div>
   );
+
+  if (typeof document === "undefined") return null;
+  return createPortal(dialog, document.body);
 }

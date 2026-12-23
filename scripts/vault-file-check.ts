@@ -22,6 +22,7 @@ import {
   validatePocketPayload,
   type VaultEnvelope,
 } from "../lib/client/vaultFile";
+import { mergeActivity, mergeContacts, pocketStateHash } from "../lib/client/pocketSync";
 
 const PASS = "vault-check-passphrase";
 
@@ -149,6 +150,46 @@ async function main() {
   const modernPocket = await sealVault(pocketKey, "pocket", pocket, pocketSalt, VAULT_ITERATIONS);
   assert((await openVault(modernPocket, PASS)).payload !== null, "v3 pocket did not open");
   await rejects(() => openVault({ ...modernPocket, cipher: flipCipherChar(modernPocket.cipher) }, PASS), VAULT_AUTH_ERROR);
+  const hashed = validatePocketPayload({ ...pocket, formatVersion: 3, stateHash: "ab".repeat(32) });
+  assert(hashed.formatVersion === 3 && hashed.stateHash === "ab".repeat(32), "optional vault state hash was dropped");
+  await rejects(() => validatePocketPayload({ ...pocket, formatVersion: 2 }), VAULT_FILE_ERROR);
+  await rejects(() => validatePocketPayload({ ...pocket, stateHash: "nope" }), VAULT_FILE_ERROR);
+  await rejects(() => validatePocketPayload({ ...pocket, extra: true }), VAULT_FILE_ERROR);
+
+  const older = {
+    id: "older",
+    kind: "payout" as const,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    memo: "Earlier",
+    amount: "1",
+    symbol: "USDT",
+    assetId: "nep141:usdt",
+    txHash: `0x${"11".repeat(32)}` as `0x${string}`,
+  };
+  const newer = {
+    id: "newer",
+    kind: "payout" as const,
+    createdAt: "2026-02-01T00:00:00.000Z",
+    memo: "Later",
+    amount: "2",
+    symbol: "USDT",
+    assetId: "nep141:usdt",
+    txHash: `0x${"22".repeat(32)}` as `0x${string}`,
+  };
+  const merged = mergeActivity([newer], [older]);
+  assert(merged.localOnly && merged.merged[0]?.id === "newer" && merged.merged[1]?.id === "older", "activity merge did not keep both payments");
+  const sameFile = mergeActivity([older], [older]);
+  assert(!sameFile.localOnly && sameFile.merged.length === 1, "identical activity was treated as a local-only change");
+  const contacts = mergeContacts(
+    [{ id: "local", label: "Local", address: "0xabc", chain: "bsc", note: "" }],
+    [{ id: "file", label: "File", address: "0xdef", chain: "bsc", note: "" }],
+  );
+  assert(contacts.localOnly && contacts.merged.length === 2, "contacts were not merged");
+  const hashA = await pocketStateHash({ privateKeyHex, address, contacts: [], activity: [older], links: [] });
+  const hashB = await pocketStateHash({ privateKeyHex, address, contacts: [], activity: [older, newer], links: [] });
+  assert(hashA !== hashB && /^[a-f0-9]{64}$/.test(hashA), "state hash was not deterministic");
+  const hashAgain = await pocketStateHash({ privateKeyHex, address, contacts: [], activity: [older], links: [] });
+  assert(hashA === hashAgain, "state hash changed for the same pocket");
 
   validateHistoryPayload({
     activity: [{

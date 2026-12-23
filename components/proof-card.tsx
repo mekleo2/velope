@@ -147,7 +147,7 @@ export function ProofCard({
           <input className={inputClass} value={directHash} onChange={(event) => setDirectHash(event.target.value)} placeholder="0x…" />
         </Field>
       ) : null}
-      <Primary disabled={loading} onClick={() => run()}>
+      <Primary disabled={loading || !pocketHash.trim() || (mode === "compare" && !directHash.trim())} onClick={() => run()}>
         {loading ? "Checking BSC RPC..." : "Look up"}
       </Primary>
       {loading ? <Notice>Checking BSC RPC...</Notice> : null}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Shell } from "@/components/kit";
 import { PocketOnboarding, useActivePocket } from "@/components/pocket-mode";
@@ -8,10 +8,14 @@ import { PocketOnboarding, useActivePocket } from "@/components/pocket-mode";
 export default function HomePage() {
   const router = useRouter();
   const pocket = useActivePocket();
+  const [authView, setAuthView] = useState<"unlock" | "create" | "import" | null>(null);
+  const onView = useCallback((view: "unlock" | "create" | "import") => setAuthView(view), []);
 
   useEffect(() => {
     if (pocket.local.ready && pocket.local.unlocked) router.replace("/receive");
   }, [pocket.local.ready, pocket.local.unlocked, router]);
+
+  const view = authView ?? (pocket.local.saved && !pocket.local.unlocked ? "unlock" : "create");
 
   return (
     <Shell>
@@ -27,17 +31,17 @@ export default function HomePage() {
               Top up only what you plan to spend. Pay by QR, send BNB links, or swap privately with zero gas inside your pocket.
             </p>
             <div className="mt-8 max-w-md">
-              {pocket.local.ready ? <PocketOnboarding onDone={() => router.replace("/receive")} /> : <div className="h-40 animate-pulse rounded-xl bg-surface" />}
+              {pocket.local.ready ? <PocketOnboarding onDone={() => router.replace("/receive")} onView={onView} /> : <div className="h-40 animate-pulse rounded-xl bg-surface" />}
             </div>
           </div>
-          <MetalPocketCard />
+          <MetalPocketCard preview={view !== "unlock"} />
         </div>
       )}
     </Shell>
   );
 }
 
-function MetalPocketCard() {
+function MetalPocketCard({ preview }: { preview: boolean }) {
   return (
     <div className="relative mx-auto w-full max-w-[440px]">
       <div className="absolute -inset-10 rounded-full bg-[radial-gradient(circle,rgba(212,175,106,0.16),transparent_68%)]" />
@@ -49,12 +53,15 @@ function MetalPocketCard() {
           <path d="M208 168c28-16 58-16 92 0" stroke="rgba(212,175,106,0.2)" />
         </svg>
         <div className="relative flex h-full flex-col">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <p className="display text-2xl">Velope</p>
-            <span className="tag text-secondary">0 BSC gas · Off-chain settlement</span>
+            <span className="flex items-center gap-1.5">
+              {preview ? <span className="tag text-secondary">Preview</span> : null}
+              <span className="tag text-secondary">0 BSC gas · Off-chain settlement</span>
+            </span>
           </div>
           <div className="mt-auto">
-            <p className="discreet font-mono text-3xl tracking-tight">2,480.00</p>
+            <p className="discreet font-mono text-3xl tracking-tight">{preview ? "2,480.00" : "••••••"}</p>
             <p className="mt-1 text-sm text-secondary">USDT · private balance</p>
           </div>
         </div>

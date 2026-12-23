@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -12,7 +13,7 @@ import { CopyButton } from "@/components/feedback";
 import { QrFrame } from "@/components/qr-frame";
 import { PocketBalances } from "@/components/balances";
 import { UnlockPocketCard, useActivePocket } from "@/components/pocket-mode";
-import { Field, Notice, Primary, Segmented, Shell, Card, inputClass } from "@/components/kit";
+import { Field, Notice, PercentInput, Primary, Segmented, Shell, Card, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { bscToken, networkLabel } from "@/lib/client/invoice";
 import { formatWalletError } from "@/lib/client/wallet-error";
@@ -251,6 +252,7 @@ function PayoutScreen() {
   const [requestWarning, setRequestWarning] = useState("");
   const [payTab, setPayTab] = useState<"send" | "batch" | "cash">("send");
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [balancesReady, setBalancesReady] = useState(false);
   const appliedRequest = useRef("");
   const pendingSearch = useRef<string | null>(null);
 
@@ -286,6 +288,7 @@ function PayoutScreen() {
         const nextTokens = parseTokens(tokenPayload);
         setTokens(nextTokens);
         syncBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
+        setBalancesReady(true);
         if (mode === "local") setContacts(listLocalContacts());
         else if (signature) setContacts(await listContacts(signature, address.toLowerCase()));
       })
@@ -310,6 +313,7 @@ function PayoutScreen() {
           const nextTokens = parseTokens(tokenPayload);
           setTokens(nextTokens);
           syncBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
+          setBalancesReady(true);
         })
         .catch(() => undefined);
     }
@@ -645,6 +649,11 @@ function PayoutScreen() {
                 { id: "cash", label: "Cash Link" },
               ]}
             />
+            {balancesReady && balances.length === 0 ? (
+              <p className="mt-4 text-sm text-secondary">
+                No confidential balance yet — <Link href="/receive?tab=topup" className="text-accent">Top up first</Link>
+              </p>
+            ) : null}
             {payTab === "send" ? (
               <div className="mt-5 grid gap-4">
                 <Field label="Pay from">
@@ -750,7 +759,7 @@ function PayoutScreen() {
                                 return (
                                   <label key={index} className="text-xs text-muted">
                                     {index + 1}
-                                    <input className={`${inputClass} mt-1`} value={String(weight)} onChange={(event) => setWeights((current) => current.map((item, itemIndex) => (itemIndex === index ? Number(event.target.value) : item)))} />
+                                    <PercentInput value={String(weight)} onChange={(next) => setWeights((current) => current.map((item, itemIndex) => (itemIndex === index ? Number(next) : item)))} />
                                     <span className="mt-1 block discreet">{preview ? `≈ ${preview} ${exact ? dest?.symbol ?? "" : from?.symbol ?? ""}` : "—"}</span>
                                   </label>
                                 );
@@ -840,7 +849,7 @@ function PayoutScreen() {
                     Upload CSV
                     <input className="sr-only" type="file" accept=".csv,text/csv" onChange={(event) => event.target.files?.[0]?.text().then(setCsv)} />
                   </label>
-                  <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm" onClick={() => {
+                  <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm disabled:cursor-not-allowed disabled:border-white/10 disabled:text-muted" disabled={!csv.trim()} onClick={() => {
                     try { setRows(parseCsv(csv)); } catch (reason) { setError(messageFrom(reason)); }
                   }}>
                     Use CSV

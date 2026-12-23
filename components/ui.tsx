@@ -30,7 +30,7 @@ export function Primary({ children, ...props }: React.ButtonHTMLAttributes<HTMLB
   return (
     <button
       {...props}
-      className="inline-flex h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-50"
+      className="inline-flex h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-[#8d7444] disabled:text-[#f7f1e4] disabled:opacity-100 disabled:hover:bg-[#8d7444]"
     >
       {children}
     </button>
@@ -43,7 +43,7 @@ export function Segmented({
   onChange,
   nowrap = false,
 }: {
-  options: Array<{ id: string; label: string }>;
+  options: Array<{ id: string; label: string; short?: string }>;
   value: string;
   onChange: (id: string) => void;
   nowrap?: boolean;
@@ -54,12 +54,34 @@ export function Segmented({
         <button
           key={option.id}
           type="button"
-          className={`seg min-w-0 flex-1 ${nowrap ? "whitespace-nowrap px-2 text-xs sm:px-3 sm:text-sm" : ""} ${value === option.id ? "seg-on" : ""}`}
+          className={`seg min-w-0 flex-1 ${nowrap ? "whitespace-nowrap !px-1.5 !text-[11px] sm:!px-2.5 sm:!text-xs" : ""} ${value === option.id ? "seg-on" : ""}`}
           onClick={() => onChange(option.id)}
         >
-          {option.label}
+          {option.short ? (
+            <>
+              <span className="sm:hidden">{option.short}</span>
+              <span className="hidden sm:inline">{option.label}</span>
+            </>
+          ) : (
+            option.label
+          )}
         </button>
       ))}
+    </div>
+  );
+}
+
+export function PercentInput({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="relative mt-1">
+      <input className={`${inputClass} pr-7`} inputMode="decimal" value={value} onChange={(event) => onChange(event.target.value)} />
+      <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-xs text-muted">%</span>
     </div>
   );
 }

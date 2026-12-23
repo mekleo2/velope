@@ -3,6 +3,8 @@ import { openVaultDb, saveActivity, saveCashLink } from "@/lib/client/vault";
 import { readUnlockSignature } from "@/lib/client/session";
 import { assertPocketPassphrase } from "@/lib/client/passphrase";
 import { isPocketEnvelope, openVault, sealVault, validatePocketPayload, type VaultEnvelope } from "@/lib/client/vaultFile";
+import { mergeActivity, mergeContacts, pocketStateHash } from "@/lib/client/pocketSync";
+import { nextBackupMeta, sanitizeSyncPayload, type SyncApplyCounts, type SyncPayloadV1 } from "@/lib/client/syncQr";
 import type { ActivityRecord, ContactRecord } from "@/lib/types";
 
 export const LOCAL_ITERATIONS = 600_000;
@@ -24,7 +26,19 @@ type Plain = {
   links: ActivityRecord[];
 };
 
-type Secret = Plain & { key: CryptoKey; salt: Uint8Array };
+type Secret = Plain & {
+  key: CryptoKey;
+  salt: Uint8Array;
+  stateHash?: string;
+  lastBackedUpHash?: string;
+  lastBackedUpVersion?: 3;
+};
+
+type RowMeta = {
+  stateHash?: string;
+  lastBackedUpHash?: string;
+  lastBackedUpVersion?: 3;
+};
 
 export type LocalSnapshot = {
   unlocked: boolean;
@@ -45,6 +59,10 @@ export type LocalVaultFile = {
   iv: string;
   cipher: string;
   address?: string;
+  formatVersion?: 3;
+  stateHash?: string;
+  lastBackedUpHash?: string;
+  lastBackedUpVersion?: 3;
 };
 
 const SERVER_SNAPSHOT: LocalSnapshot = {
@@ -218,7 +236,7 @@ function plainOf(value: Secret): Plain {
   };
 }
 
-function adopt(plain: Plain, key: CryptoKey, salt: Uint8Array) {
+function adopt(plain: Plain, key: CryptoKey, salt: Uint8Array, meta?: RowMeta) {
   if (!/^0x[0-9a-fA-F]{64}$/.test(plain.privateKeyHex)) throw new Error("This backup does not contain a pocket key.");
   const address = privateKeyToAccount(plain.privateKeyHex).address;
   if (address.toLowerCase() !== plain.address.toLowerCase()) throw new Error("The pocket key does not match the saved address.");
@@ -233,12 +251,24 @@ function adopt(plain: Plain, key: CryptoKey, salt: Uint8Array) {
     links: plain.links ?? [],
     backupConfirmed: plain.backupConfirmed === true,
     backupDirty: plain.backupDirty === true,
+    stateHash: meta?.stateHash,
+    lastBackedUpHash: meta?.lastBackedUpHash,
+    lastBackedUpVersion: meta?.lastBackedUpVersion,
   };
   saved = true;
   savedAddress = address;
   bindIdle();
   armIdle();
   publish();
+}
+
+function rowMeta(current: Secret): Pick<LocalVaultFile, "formatVersion" | "stateHash" | "lastBackedUpHash" | "lastBackedUpVersion"> {
+  return {
+    formatVersion: 3,
+    ...(current.stateHash ? { stateHash: current.stateHash } : {}),
+    ...(current.lastBackedUpHash ? { lastBackedUpHash: current.lastBackedUpHash } : {}),
+    ...(current.lastBackedUpVersion ? { lastBackedUpVersion: current.lastBackedUpVersion } : {}),
+  };
 }
 
 async function readRow() {
@@ -277,23 +307,48 @@ async function writeSecret() {
     iv: packed.iv,
     cipher: packed.cipher,
     address: secret.address,
+    ...rowMeta(secret),
   });
 }
 
-async function persistPublicAddress(address: `0x${string}`) {
-  saved = true;
-  savedAddress = address;
+async function refreshBackupHash() {
+  if (!secret) return;
+  secret.stateHash = await pocketStateHash(plainOf(secret));
+  if (secret.lastBackedUpHash && secret.backupConfirmed) {
+    secret.backupDirty = secret.stateHash !== secret.lastBackedUpHash;
+  }
+  await writeSecret();
+  publish();
+}
+
+function metaFromRow(row: LocalVaultFile | undefined): RowMeta {
+  return {
+    stateHash: row?.stateHash,
+    lastBackedUpHash: row?.lastBackedUpHash,
+    lastBackedUpVersion: row?.lastBackedUpVersion,
+  };
+}
+
+async function localPlainFor(address: string, passphrase: string) {
+  if (secret && secret.address.toLowerCase() === address.toLowerCase()) return plainOf(secret);
   const row = await readRow();
-  if (!row || row.address === address) return;
-  await writeRow({
-    v: row.v,
-    kdf: row.kdf,
-    iterations: row.iterations,
-    salt: row.salt,
-    iv: row.iv,
-    cipher: row.cipher,
-    address,
-  });
+  if (!row || row.v !== 2 || row.address?.toLowerCase() !== address.toLowerCase()) return null;
+  try {
+    const salt = b64ToBytes(row.salt);
+    const key = await deriveKey(passphrase, salt, row.iterations || LOCAL_ITERATIONS);
+    const plain = await decryptPlain(key, row.iv, row.cipher);
+    if (plain.address.toLowerCase() !== address.toLowerCase()) return null;
+    return {
+      ...plain,
+      contacts: plain.contacts ?? [],
+      activity: plain.activity ?? [],
+      links: plain.links ?? [],
+      backupConfirmed: plain.backupConfirmed === true,
+      backupDirty: plain.backupDirty === true,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function hydrateLocalMeta() {
@@ -345,7 +400,7 @@ export async function createLocalPocket(passphrase: string) {
       key,
       salt,
     );
-    await writeSecret();
+    await refreshBackupHash();
     await askPersist();
   });
 }
@@ -362,8 +417,8 @@ export async function unlockLocalPocket(passphrase: string) {
     } catch {
       throw new Error("That passphrase did not open this pocket.");
     }
-    adopt(plain, key, salt);
-    if (secret) await persistPublicAddress(secret.address);
+    adopt(plain, key, salt, metaFromRow(row));
+    await refreshBackupHash();
   });
 }
 
@@ -371,8 +426,24 @@ export async function importLocalVault(file: VaultEnvelope, passphrase: string) 
   if (!isPocketEnvelope(file)) throw new VaultVersionError("This file has history only. Connect a wallet, then import it from Activity.");
   return withBusy(async () => {
     const opened = await openVault(file, passphrase);
-    const plain = validatePocketPayload(opened.payload);
-    const next: Plain = { ...plain, backupDirty: false };
+    const incoming = validatePocketPayload(opened.payload);
+    const local = await localPlainFor(incoming.address, passphrase);
+    const activity = mergeActivity(local?.activity ?? [], incoming.activity);
+    const links = mergeActivity(local?.links ?? [], incoming.links);
+    const contacts = mergeContacts(local?.contacts ?? [], incoming.contacts);
+    const localOnly = Boolean(local) && (activity.localOnly || links.localOnly || contacts.localOnly);
+    const next: Plain = {
+      privateKeyHex: incoming.privateKeyHex,
+      address: incoming.address,
+      createdAt: local?.createdAt && Date.parse(local.createdAt) <= Date.parse(incoming.createdAt) ? local.createdAt : incoming.createdAt,
+      contacts: contacts.merged,
+      activity: activity.merged,
+      links: links.merged,
+      backupConfirmed: !localOnly || Boolean(local?.backupConfirmed) || file.v === 3,
+      backupDirty: localOnly,
+    };
+    const hash = await pocketStateHash(next);
+    const upToDate = !localOnly;
     const packed = await encryptPlain(opened.key, next);
     await writeRow({
       v: 2,
@@ -382,24 +453,99 @@ export async function importLocalVault(file: VaultEnvelope, passphrase: string) 
       iv: packed.iv,
       cipher: packed.cipher,
       address: next.address,
+      formatVersion: 3,
+      stateHash: hash,
+      ...(upToDate ? { lastBackedUpHash: hash } : {}),
+      ...(upToDate && file.v === 3 ? { lastBackedUpVersion: 3 as const } : {}),
     });
-    adopt(next, opened.key, opened.salt);
+    adopt(next, opened.key, opened.salt, {
+      stateHash: hash,
+      ...(upToDate ? { lastBackedUpHash: hash } : {}),
+      ...(upToDate && file.v === 3 ? { lastBackedUpVersion: 3 as const } : {}),
+    });
     await askPersist();
+  });
+}
+
+export function createSyncPayload(): SyncPayloadV1 {
+  if (!secret) throw new Error("Unlock the private pocket first.");
+  return sanitizeSyncPayload({
+    v: 1,
+    address: secret.address,
+    exportedAt: Date.now(),
+    transactions: secret.activity,
+    links: secret.links,
+    contacts: secret.contacts,
+    lastBackedUpHash: secret.lastBackedUpHash ?? null,
+    lastBackedUpVersion: secret.lastBackedUpVersion ?? null,
+  });
+}
+
+export async function applyLocalSync(payload: SyncPayloadV1): Promise<SyncApplyCounts> {
+  return withBusy(async () => {
+    const current = secret;
+    if (!current) throw new Error("Unlock the private pocket first.");
+    const clean = sanitizeSyncPayload(payload);
+    if (clean.address !== current.address.toLowerCase()) throw new Error("This sync code is for a different pocket.");
+    const beforeTx = new Set(current.activity.map((item) => item.id));
+    const beforeLinks = new Set(current.links.map((item) => item.id));
+    const beforeContacts = new Set(current.contacts.map((item) => item.id));
+    const activity = mergeActivity(current.activity, clean.transactions);
+    const links = mergeActivity(current.links, clean.links ?? []);
+    const contacts = mergeContacts(current.contacts, clean.contacts);
+    current.activity = activity.merged;
+    current.links = links.merged;
+    current.contacts = contacts.merged;
+    const hash = await pocketStateHash(plainOf(current));
+    const meta = nextBackupMeta(current, clean, hash);
+    current.stateHash = hash;
+    current.backupConfirmed = meta.backupConfirmed;
+    current.backupDirty = meta.backupDirty;
+    if (meta.lastBackedUpHash) current.lastBackedUpHash = meta.lastBackedUpHash;
+    else delete current.lastBackedUpHash;
+    if (meta.lastBackedUpVersion === 3) current.lastBackedUpVersion = 3;
+    else delete current.lastBackedUpVersion;
+    await writeSecret();
+    publish();
+    const addedTransactions = current.activity.filter((item) => !beforeTx.has(item.id));
+    const addedIds = new Set(addedTransactions.map((item) => item.id));
+    return {
+      transactions: current.activity.length,
+      contacts: current.contacts.length,
+      addedTransactions: addedTransactions.length,
+      addedLinks: current.links.filter((item) => !beforeLinks.has(item.id) && !addedIds.has(item.id)).length,
+      addedContacts: current.contacts.filter((item) => !beforeContacts.has(item.id)).length,
+    };
   });
 }
 
 export async function exportLocalVault() {
   if (!secret) throw new Error("Unlock the private pocket first.");
+  const exported: Plain = { ...plainOf(secret), backupDirty: false };
+  const hash = await pocketStateHash(exported);
   secret.backupDirty = false;
+  secret.stateHash = hash;
+  secret.lastBackedUpHash = hash;
+  secret.lastBackedUpVersion = 3;
   await writeSecret();
   publish();
-  return sealVault(secret.key, "pocket", plainOf(secret), secret.salt, LOCAL_ITERATIONS);
+  return sealVault(
+    secret.key,
+    "pocket",
+    { ...exported, formatVersion: 3 as const, stateHash: hash },
+    secret.salt,
+    LOCAL_ITERATIONS,
+  );
 }
 
 export async function confirmLocalBackup() {
   if (!secret) throw new Error("Unlock the private pocket first.");
+  const hash = await pocketStateHash(plainOf(secret));
   secret.backupConfirmed = true;
   secret.backupDirty = false;
+  secret.stateHash = hash;
+  secret.lastBackedUpHash = hash;
+  secret.lastBackedUpVersion = 3;
   await writeSecret();
   publish();
 }
@@ -407,7 +553,8 @@ export async function confirmLocalBackup() {
 async function mutate(update: (current: Secret) => void) {
   if (!secret) throw new Error("Unlock the private pocket first.");
   update(secret);
-  secret.backupDirty = true;
+  secret.stateHash = await pocketStateHash(plainOf(secret));
+  secret.backupDirty = !(secret.backupConfirmed && secret.lastBackedUpHash && secret.stateHash === secret.lastBackedUpHash);
   await writeSecret();
   armIdle();
   publish();

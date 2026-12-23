@@ -60,7 +60,7 @@ export function TopUpCard({
   mode,
   bare = false,
 }: {
-  depositAddress: `0x${string}`;
+  depositAddress?: `0x${string}`;
   pocketAddress: string;
   tokens: TokenInfo[];
   mode?: "bsc" | "private";
@@ -318,7 +318,7 @@ export function TopUpCard({
   }
 
   async function topUp() {
-    if (!wallet) return;
+    if (!wallet || !depositAddress) return;
     if (symbol !== "BNB" && !token?.contractAddress) return;
     setBusy(true);
     setError("");
@@ -482,7 +482,7 @@ export function TopUpCard({
           </p>
           <p className="text-sm">
             <span className="text-muted">To </span>
-            <span className="break-all font-mono">{depositAddress}</span>
+            <span className="break-all font-mono">{depositAddress ?? "Deposit address still loading"}</span>
           </p>
           <p className="text-sm text-muted">This settles into Private pocket {short(pocketAddress)}.</p>
           <div className="flex flex-wrap gap-2">
@@ -507,7 +507,7 @@ export function TopUpCard({
             </div>
           </Field>
           {chainId !== 56 ? <Notice>The connected wallet is not on BSC Mainnet. Top up will ask it to switch first.</Notice> : null}
-          <Primary type="button" disabled={busy || !amount.trim() || (symbol !== "BNB" && !token?.contractAddress)} onClick={() => void topUp()}>
+          <Primary type="button" disabled={busy || !depositAddress || !amount.trim() || (symbol !== "BNB" && !token?.contractAddress)} onClick={() => void topUp()}>
             {busy ? "Sending…" : chainId === 56 ? "Top up pocket" : "Switch to BSC and top up"}
           </Primary>
           {txHash ? (

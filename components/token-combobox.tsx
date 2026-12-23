@@ -39,9 +39,9 @@ export function TokenCombobox({
   const pills =
     variant === "destination"
       ? [
-          { label: "BNB (BSC)", id: findSwapToken(tokens, "BNB", ["bsc"])?.assetId },
-          { label: "USDT (BSC)", id: findSwapToken(tokens, "USDT", ["bsc"])?.assetId },
-          { label: "USDC (BSC)", id: findSwapToken(tokens, "USDC", ["bsc"])?.assetId },
+          { label: "BNB", id: findSwapToken(tokens, "BNB", ["bsc"])?.assetId },
+          { label: "USDT", id: findSwapToken(tokens, "USDT", ["bsc"])?.assetId },
+          { label: "USDC", id: findSwapToken(tokens, "USDC", ["bsc"])?.assetId },
           { label: "ETH", id: findSwapToken(tokens, "ETH", ["eth", "ethereum"])?.assetId },
           { label: "SOL", id: findSwapToken(tokens, "SOL", ["sol", "solana"])?.assetId },
           { label: "BTC", id: findSwapToken(tokens, "BTC", ["btc", "bitcoin"])?.assetId },

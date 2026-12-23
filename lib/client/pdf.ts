@@ -41,3 +41,17 @@ export function downloadBlob(blob: Blob, filename: string) {
   link.click();
   URL.revokeObjectURL(url);
 }
+
+export async function offerVaultFile(payload: unknown, filename = "velope.vpvault") {
+  const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
+  const file = new File([blob], filename, { type: "application/json" });
+  try {
+    if (typeof navigator.share === "function" && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: "Velope backup" });
+      return;
+    }
+  } catch (reason) {
+    if (reason instanceof Error && reason.name === "AbortError") return;
+  }
+  downloadBlob(blob, filename);
+}
