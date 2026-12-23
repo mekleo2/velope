@@ -10,8 +10,6 @@ Velope adds no fee on top of the 1Click partner tier (`appFees` omitted, 0% duri
 
 No database. No custom Solidity. No server-side custody of balances, memos, keys, or history. The Next.js server only proxies 1Click and reads public BSC data. Activity, contacts, cash-link reclaim keys, and receipts stay in IndexedDB, encrypted with AES-GCM from the unlock signature.
 
-Live BSC payout used for the public proof: [``](https://bscscan.com/tx/).
-
 | Surface | What it is |
 | --- | --- |
 | `/verify` | Public Payment receipt checker. No wallet. Verifies the 1Click signature and the BSC transaction. |

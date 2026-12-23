@@ -6,9 +6,6 @@ import { useAccount } from "wagmi";
 import { Shell, Card, Field, Notice, Primary, inputClass } from "@/components/kit";
 import { ProofCard } from "@/components/proof-card";
 import { apiPost, messageFrom } from "@/lib/client/api";
-import { downloadBlob } from "@/lib/client/pdf";
-
-const LIVE_PAYOUT = "";
 
 function formatBnb(value: string) {
   const amount = Number(value);
@@ -39,17 +36,6 @@ export default function HomePage() {
     }
   }
 
-  function sampleReceipt() {
-    const receipt = {
-      label: "Payment receipt",
-      timestamp: "2026-12-20T23:22:40.062Z",
-      amount: "3",
-      symbol: "USDC",
-      bscTxHash: LIVE_PAYOUT,
-    };
-    downloadBlob(new Blob([JSON.stringify(receipt, null, 2)], { type: "application/json" }), "payment-receipt.json");
-  }
-
   return (
     <Shell>
       <div className="grid gap-4">
@@ -68,15 +54,7 @@ export default function HomePage() {
             <Link href="/verify" className="inline-block text-sm text-accent">Check a payment receipt</Link>
           </div>
         </Card>
-        {judge ? (
-          <div className="grid gap-3">
-            <ProofCard userAddress={address} initialHash={LIVE_PAYOUT} />
-            <Card title="Sample receipt">
-              <p className="text-sm text-muted">Download the live payout hash and open it on the public checker. A full 1Click signature is included when you export from Activity.</p>
-              <Primary onClick={sampleReceipt}>Download sample receipt</Primary>
-            </Card>
-          </div>
-        ) : null}
+        {judge ? <ProofCard userAddress={address} /> : null}
         <Card title="Check what BscScan sees">
           <Field label="BSC address">
             <input className={inputClass} value={exposureAddress} onChange={(event) => setExposureAddress(event.target.value)} placeholder={address ?? "0x…"} />
