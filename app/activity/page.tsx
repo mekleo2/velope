@@ -6,9 +6,12 @@ import { bsc } from "viem/chains";
 import { useAccount } from "wagmi";
 import { MaskedLink } from "@/components/masked-link";
 import { useActivePocket } from "@/components/pocket-mode";
+import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
+import { useDiscreet } from "@/components/discreet";
 import { ProofCard } from "@/components/proof-card";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, messageFrom } from "@/lib/client/api";
+import { passphraseAccepted } from "@/lib/client/passphrase";
 import { exportLocalVault, listLocalActivity, listLocalContacts, listLocalLinks, peekLocalKey, saveLocalActivity, saveLocalContact, saveLocalLink } from "@/lib/client/localPocket";
 import { buildReceiptPdf, downloadBlob } from "@/lib/client/pdf";
 import { ACTIVITY_REFRESH, humanActivityAmount } from "@/lib/client/pocket";
@@ -49,7 +52,12 @@ export default function ActivityPage() {
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [error, setError] = useState("");
   const [proofHash, setProofHash] = useState("");
-  const [passphrase, setPassphrase] = useState("");
+  const [exportPass, setExportPass] = useState("");
+  const [exportAgain, setExportAgain] = useState("");
+  const [importPass, setImportPass] = useState("");
+  const [showExport, setShowExport] = useState(false);
+  const [showExportAgain, setShowExportAgain] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [label, setLabel] = useState("");
   const [contactAddress, setContactAddress] = useState("");
   const [contactChain, setContactChain] = useState("bsc");
@@ -57,6 +65,18 @@ export default function ActivityPage() {
   const [claimed, setClaimed] = useState<Record<string, boolean>>({});
   const [reveal, setReveal] = useState(false);
   const [revealed, setRevealed] = useState("");
+  const discreet = useDiscreet();
+  const exportReady = passphraseAccepted(exportPass) && exportPass === exportAgain;
+
+  function hidePasswords() {
+    setShowExport(false);
+    setShowExportAgain(false);
+    setShowImport(false);
+  }
+
+  useEffect(() => {
+    if (discreet.on) hidePasswords();
+  }, [discreet.on]);
 
   async function settle(
     activity: ActivityRecord[],
@@ -301,6 +321,7 @@ export default function ActivityPage() {
             {pocket.mode === "local" ? (
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={async () => {
+                  hidePasswords();
                   try {
                     const file = await exportLocalVault();
                     downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
@@ -316,17 +337,26 @@ export default function ActivityPage() {
               </div>
             ) : (
             <>
-            <Field label="Passphrase">
-              <input className={inputClass} type="password" value={passphrase} onChange={(event) => setPassphrase(event.target.value)} />
+            <Field label="Export passphrase">
+              <PassphraseInput value={exportPass} onChange={setExportPass} shown={showExport} onToggle={() => setShowExport((value) => !value)} />
+              <PassphraseChecklist value={exportPass} />
+            </Field>
+            <Field label="Repeat passphrase">
+              <PassphraseInput value={exportAgain} onChange={setExportAgain} shown={showExportAgain} onToggle={() => setShowExportAgain((value) => !value)} />
+              {exportAgain.length > 0 && exportAgain !== exportPass ? <p className="mt-1 text-sm text-danger">Passphrases do not match.</p> : null}
+            </Field>
+            <Field label="Import passphrase">
+              <PassphraseInput value={importPass} onChange={setImportPass} shown={showImport} onToggle={() => setShowImport((value) => !value)} />
             </Field>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={async () => {
+              <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm disabled:opacity-50" disabled={!exportReady} onClick={async () => {
+                hidePasswords();
                 const signature = readUnlockSignature();
-                if (!address || !signature || passphrase.length < 8) {
-                  setError("Unlock the pocket and use a passphrase of at least 8 characters.");
+                if (!address || !signature || !exportReady) {
+                  setError("Unlock the pocket before exporting.");
                   return;
                 }
-                const file = await exportVault(signature, address.toLowerCase(), passphrase);
+                const file = await exportVault(signature, address.toLowerCase(), exportPass);
                 downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
               }}>
                 Export .vpvault
@@ -334,6 +364,7 @@ export default function ActivityPage() {
               <label className="inline-flex min-h-11 cursor-pointer items-center rounded-full border border-line bg-surface-2 px-4 text-sm">
                 Import .vpvault
                 <input type="file" accept=".vpvault,application/json" className="sr-only" onChange={async (event) => {
+                  hidePasswords();
                   const signature = readUnlockSignature();
                   const file = event.target.files?.[0];
                   if (!address || !signature || !file) return;
@@ -343,7 +374,7 @@ export default function ActivityPage() {
                       setError("This file is a private pocket. Unlock it from Private pocket, not the connected-wallet backup.");
                       return;
                     }
-                    await importVault(signature, address.toLowerCase(), parsed as { salt: string; iv: string; cipher: string }, passphrase);
+                    await importVault(signature, address.toLowerCase(), parsed as { salt: string; iv: string; cipher: string }, importPass);
                     setRows(await listActivity(signature, address.toLowerCase()));
                   } catch (reason) {
                     setError(messageFrom(reason));

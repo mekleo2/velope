@@ -2,17 +2,18 @@
 
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useAccount, useSignMessage } from "wagmi";
-import { Card, Field, Notice, Primary, inputClass } from "@/components/kit";
+import { Card, Field, Notice, Primary } from "@/components/kit";
+import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
+import { useDiscreet } from "@/components/discreet";
 import { downloadBlob } from "@/lib/client/pdf";
+import { passphraseAccepted } from "@/lib/client/passphrase";
 import {
-  assertPocketPassphrase,
   confirmLocalBackup,
   createLocalPocket,
   exportLocalVault,
   getLocalSnapshot,
   importLocalVault,
   lockLocalPocket,
-  peekLocalKey,
   subscribeLocal,
   unlockLocalPocket,
   VaultVersionError,
@@ -89,9 +90,26 @@ export function PocketControls() {
   const [open, setOpen] = useState(false);
   const [passphrase, setPassphrase] = useState("");
   const [again, setAgain] = useState("");
+  const [showPass, setShowPass] = useState(false);
+  const [showAgain, setShowAgain] = useState(false);
   const [error, setError] = useState("");
   const [downloaded, setDownloaded] = useState(false);
   const [saved, setSaved] = useState(false);
+  const discreet = useDiscreet();
+  const createReady = passphraseAccepted(passphrase) && passphrase === again;
+
+  function hidePasswords() {
+    setShowPass(false);
+    setShowAgain(false);
+  }
+
+  useEffect(() => {
+    if (discreet.on) hidePasswords();
+  }, [discreet.on]);
+
+  useEffect(() => {
+    if (!open) hidePasswords();
+  }, [open]);
 
   async function run(action: () => Promise<void>) {
     setError("");
@@ -141,7 +159,7 @@ export function PocketControls() {
           </p>
           {pocket.mode === "local" && pocket.local.unlocked ? (
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => pocket.lock()}>
+              <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => { hidePasswords(); pocket.lock(); }}>
                 Lock
               </button>
               <button
@@ -149,6 +167,7 @@ export function PocketControls() {
                 className="min-h-11 rounded-full border border-line px-3 text-sm"
                 onClick={() =>
                   run(async () => {
+                    hidePasswords();
                     const file = await exportLocalVault();
                     downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
                     setDownloaded(true);
@@ -161,19 +180,20 @@ export function PocketControls() {
           ) : null}
           {pocket.mode === "local" && !pocket.local.unlocked ? (
             <>
-              <Field label="Passphrase (12 or more characters)">
-                <input className={inputClass} type="password" value={passphrase} onChange={(event) => setPassphrase(event.target.value)} />
+              <Field label="Passphrase">
+                <PassphraseInput value={passphrase} onChange={setPassphrase} shown={showPass} onToggle={() => setShowPass((value) => !value)} />
+                <PassphraseChecklist value={passphrase} />
               </Field>
               <Field label="Repeat passphrase">
-                <input className={inputClass} type="password" value={again} onChange={(event) => setAgain(event.target.value)} />
+                <PassphraseInput value={again} onChange={setAgain} shown={showAgain} onToggle={() => setShowAgain((value) => !value)} />
+                {again.length > 0 && again !== passphrase ? <p className="mt-1 text-sm text-danger">Passphrases do not match.</p> : null}
               </Field>
               <div className="flex flex-wrap gap-2">
                 <Primary
-                  disabled={pocket.local.busy}
+                  disabled={pocket.local.busy || !createReady}
                   onClick={() =>
                     run(async () => {
-                      assertPocketPassphrase(passphrase);
-                      if (passphrase !== again) throw new Error("The passphrases do not match.");
+                      hidePasswords();
                       await createLocalPocket(passphrase);
                       setPassphrase("");
                       setAgain("");
@@ -191,6 +211,7 @@ export function PocketControls() {
                   disabled={pocket.local.busy}
                   onClick={() =>
                     run(async () => {
+                      hidePasswords();
                       await unlockLocalPocket(passphrase);
                       setPassphrase("");
                       pocket.choose("local");
@@ -209,6 +230,7 @@ export function PocketControls() {
                       const file = event.target.files?.[0];
                       if (!file) return;
                       void run(async () => {
+                        hidePasswords();
                         const parsed = JSON.parse(await file.text()) as { v?: number };
                         try {
                           await importLocalVault(parsed, passphrase);

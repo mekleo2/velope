@@ -1,6 +1,7 @@
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { openVaultDb, saveActivity, saveCashLink } from "@/lib/client/vault";
 import { readUnlockSignature } from "@/lib/client/session";
+import { assertPocketPassphrase } from "@/lib/client/passphrase";
 import type { ActivityRecord, ContactRecord } from "@/lib/types";
 
 export const LOCAL_ITERATIONS = 600_000;
@@ -66,10 +67,6 @@ function b64ToBytes(value: string) {
 
 function saltBuffer(salt: Uint8Array) {
   return salt.buffer.slice(salt.byteOffset, salt.byteOffset + salt.byteLength) as ArrayBuffer;
-}
-
-export function assertPocketPassphrase(value: string) {
-  if (value.trim().length < 12) throw new Error("Use a passphrase of at least 12 characters.");
 }
 
 async function deriveKey(passphrase: string, salt: Uint8Array, iterations: number) {
@@ -281,7 +278,6 @@ export async function createLocalPocket(passphrase: string) {
 }
 
 export async function unlockLocalPocket(passphrase: string) {
-  assertPocketPassphrase(passphrase);
   return withBusy(async () => {
     const row = await readRow();
     if (!row || row.v !== 2) throw new Error("No private pocket is saved on this device.");
@@ -302,7 +298,6 @@ export async function importLocalVault(file: { v?: number; iterations?: number; 
   if (file.iterations !== LOCAL_ITERATIONS || !file.salt || !file.iv || !file.cipher) {
     throw new Error("This .vpvault file is not a private-pocket backup.");
   }
-  assertPocketPassphrase(passphrase);
   return withBusy(async () => {
     const salt = b64ToBytes(file.salt as string);
     const key = await deriveKey(passphrase, salt, LOCAL_ITERATIONS);

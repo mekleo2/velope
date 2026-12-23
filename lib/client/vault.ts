@@ -1,5 +1,6 @@
 import type { ActivityRecord, ContactRecord } from "@/lib/types";
 import { humanActivityAmount } from "@/lib/client/pocket";
+import { assertPocketPassphrase } from "@/lib/client/passphrase";
 
 const DB_NAME = "velope";
 const ACTIVITY = "activity";
@@ -165,6 +166,7 @@ export function listCashLinks(signature: Uint8Array, address: string) {
 }
 
 export async function exportVault(signature: Uint8Array, address: string, passphrase: string) {
+  assertPocketPassphrase(passphrase);
   const payload = {
     activity: await listActivity(signature, address),
     contacts: await listContacts(signature, address),
