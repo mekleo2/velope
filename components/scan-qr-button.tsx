@@ -40,7 +40,7 @@ export function ScanQrButton({ compact = false }: { compact?: boolean }) {
         <Viewfinder />
         {compact ? null : "Scan QR"}
       </button>
-      {open ? <QrScannerModal key={scanKey} onClose={() => setOpen(false)} /> : null}
+      {open ? <QrScannerModal key={scanKey} mode="payment" onClose={() => setOpen(false)} /> : null}
       {syncOpen ? <SyncQrModal onClose={() => setSyncOpen(false)} /> : null}
     </>
   );

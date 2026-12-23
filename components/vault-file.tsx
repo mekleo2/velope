@@ -23,6 +23,30 @@ function CheckIcon() {
   );
 }
 
+export function BackupConfirmButton({ checked, onToggle, label }: { checked: boolean; onToggle: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      onClick={onToggle}
+      className="flex min-h-11 w-full items-center gap-3 text-left text-sm"
+    >
+      <span
+        className={`grid h-5 w-5 shrink-0 place-items-center rounded border border-[#D4AF6A] ${checked ? "bg-[#D4AF6A] text-[#14110B]" : "bg-[#1B1E23]"}`}
+        aria-hidden="true"
+      >
+        {checked ? (
+          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="3">
+            <path d="M5 12.5 9.2 17 19 7" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : null}
+      </span>
+      {label}
+    </button>
+  );
+}
+
 export function VaultFilePicker({
   fileName,
   onSelect,

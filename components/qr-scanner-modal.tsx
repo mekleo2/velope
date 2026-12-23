@@ -27,7 +27,7 @@ function BrassFinder() {
   );
 }
 
-export function QrScannerModal({ onClose }: { onClose: () => void }) {
+export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => void; mode?: "payment" | "sync" }) {
   const router = useRouter();
   const scanner = useRef<IScannerHandle>(null);
   const tokensRef = useRef<TokenInfo[]>([]);
@@ -43,6 +43,11 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
   const openingRef = useRef(false);
 
   useEffect(() => {
+    return () => stopStream(scanner.current);
+  }, []);
+
+  useEffect(() => {
+    if (mode !== "payment") return;
     let active = true;
     const handle = scanner.current;
     apiGet("/api/tokens")
@@ -56,7 +61,7 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
       active = false;
       stopStream(handle);
     };
-  }, []);
+  }, [mode]);
 
   useEffect(() => {
     const previous = document.body.style.overflow;
@@ -82,7 +87,15 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
     if (doneRef.current) return;
     const text = raw.trim();
     if (isSyncQrText(text)) {
+      if (mode !== "sync") {
+        setError("This is a Vault Sync QR. Open Activity → Vault & Backup → Scan sync QR.");
+        return;
+      }
       void acceptSync(text);
+      return;
+    }
+    if (mode === "sync") {
+      setError("Not a valid Velope Sync QR code.");
       return;
     }
     if (!tokensRef.current.length && !/^0x[a-fA-F0-9]{40}$/.test(text)) {
@@ -171,7 +184,7 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Scan QR"
+      aria-label={mode === "sync" ? "Scan sync QR" : "Scan QR"}
       onClick={() => {
         stopStream(scanner.current);
         onClose();
@@ -179,7 +192,7 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
     >
       <div className="grid max-h-[90dvh] w-full max-w-md gap-3 overflow-y-auto rounded-xl border border-white/10 bg-[#141619] p-4" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-medium">Scan QR</h2>
+          <h2 className="text-base font-medium">{mode === "sync" ? "Scan sync QR" : "Scan QR"}</h2>
           <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => { stopStream(scanner.current); onClose(); }}>
             Close
           </button>
@@ -228,41 +241,45 @@ export function QrScannerModal({ onClose }: { onClose: () => void }) {
             }}
           />
         </label>
-        <label className="grid gap-1 text-sm text-secondary">
-          Paste a sync code
-          <textarea
-            className="min-h-16 w-full rounded-lg border border-white/10 bg-[#1B1E23] px-3 py-2 text-xs text-fg"
-            value={paste}
-            placeholder="vpsync1:…"
-            onChange={(event) => setPaste(event.target.value)}
-          />
-        </label>
-        <button
-          type="button"
-          className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C] disabled:cursor-not-allowed disabled:opacity-60"
-          disabled={!paste.trim()}
-          onClick={() => {
-            for (const line of paste.split(/\s+/)) {
-              if (line) finish(line);
-            }
-          }}
-        >
-          Use pasted code
-        </button>
-        {twoWay ? (
-          <button
-            type="button"
-            className="h-10 rounded-lg bg-accent px-3 text-sm font-medium text-accent-ink hover:bg-accent-hover"
-            onClick={() => {
-              stopStream(scanner.current);
-              onClose();
-              window.dispatchEvent(new Event("velope-open-sync-qr"));
-            }}
-          >
-            Show sync QR back
-          </button>
+        {mode === "sync" ? (
+          <>
+            <label className="grid gap-1 text-sm text-secondary">
+              Paste a sync code
+              <textarea
+                className="min-h-16 w-full rounded-lg border border-white/10 bg-[#1B1E23] px-3 py-2 text-xs text-fg"
+                value={paste}
+                placeholder="vpsync1:…"
+                onChange={(event) => setPaste(event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C] disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={!paste.trim()}
+              onClick={() => {
+                for (const line of paste.split(/\s+/)) {
+                  if (line) finish(line);
+                }
+              }}
+            >
+              Use pasted code
+            </button>
+            {twoWay ? (
+              <button
+                type="button"
+                className="h-10 rounded-lg bg-accent px-3 text-sm font-medium text-accent-ink hover:bg-accent-hover"
+                onClick={() => {
+                  stopStream(scanner.current);
+                  onClose();
+                  window.dispatchEvent(new Event("velope-open-sync-qr"));
+                }}
+              >
+                Show sync QR back
+              </button>
+            ) : null}
+            {syncNote && !done ? <p className="text-sm text-secondary" aria-live="polite">{syncNote}</p> : null}
+          </>
         ) : null}
-        {syncNote && !done ? <p className="text-sm text-secondary" aria-live="polite">{syncNote}</p> : null}
         {error ? <p className="text-sm text-danger">{error}</p> : null}
       </div>
     </div>

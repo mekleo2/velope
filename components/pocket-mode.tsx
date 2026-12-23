@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useAccount, useSignMessage } from "wagmi";
 import { Card, Field, Notice, Primary } from "@/components/ui";
 import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
-import { VaultFilePicker, type VaultBackup } from "@/components/vault-file";
+import { VaultFilePicker, BackupConfirmButton, type VaultBackup } from "@/components/vault-file";
 import { useDiscreet } from "@/components/discreet";
 import { offerVaultFile } from "@/lib/client/pdf";
 import { passphraseAccepted } from "@/lib/client/passphrase";
@@ -273,7 +273,7 @@ export function PocketControls() {
                 </button>
                 <button
                   type="button"
-                  className="min-h-11 rounded-full border border-line px-3 text-sm"
+                  className="inline-flex h-10 items-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover"
                   onClick={() => {
                     setDownloaded(true);
                     void run(async () => {
@@ -284,31 +284,32 @@ export function PocketControls() {
                 >
                   Download .vpvault
                 </button>
+                {downloaded ? <p className="w-full text-xs text-muted">Download started. Confirm once the file is outside this browser.</p> : null}
               </div>
               {!pocket.local.backupConfirmed ? (
                 <div className="grid gap-2">
                   <p className="text-sm text-muted">
                     Download the .vpvault file before a receive address is shown. This browser can erase the saved pocket, including after about 7 days of inactivity in iOS Safari. A private window does not keep it after you close the tab. The download is the copy that moves with you. Storage on this device is not guaranteed.
                   </p>
-                  <label className="flex min-h-11 w-full cursor-pointer items-center gap-3 text-sm">
-                    <input
-                      type="checkbox"
-                      className="vault-check"
-                      disabled={!downloaded}
-                      checked={savedFile}
-                      onChange={(event) => {
-                        if (!event.target.checked) {
-                          setSavedFile(false);
-                          return;
-                        }
-                        void run(async () => {
+                  <BackupConfirmButton
+                    checked={savedFile}
+                    label="I already saved the .vpvault file outside this browser."
+                    onToggle={() => {
+                      if (savedFile) {
+                        setSavedFile(false);
+                        return;
+                      }
+                      setSavedFile(true);
+                      void run(async () => {
+                        try {
                           await confirmLocalBackup();
-                          setSavedFile(true);
-                        });
-                      }}
-                    />
-                    I saved the .vpvault file outside this browser.
-                  </label>
+                        } catch (reason) {
+                          setSavedFile(false);
+                          throw reason;
+                        }
+                      });
+                    }}
+                  />
                 </div>
               ) : null}
             </div>
@@ -590,7 +591,7 @@ export function LocalBackupPanel() {
       </p>
       <button
         type="button"
-        className="h-10 w-fit rounded-lg border border-line px-3 text-sm"
+        className="inline-flex h-10 w-fit items-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover"
         onClick={() => {
           setDownloaded(true);
           void run(async () => {
@@ -601,25 +602,26 @@ export function LocalBackupPanel() {
       >
         Download .vpvault
       </button>
-      <label className="flex min-h-11 w-full cursor-pointer items-center gap-3 text-sm">
-        <input
-          type="checkbox"
-          className="vault-check"
-          disabled={!downloaded}
-          checked={savedFile}
-          onChange={(event) => {
-            if (!event.target.checked) {
-              setSavedFile(false);
-              return;
-            }
-            void run(async () => {
+      {downloaded ? <p className="text-xs text-muted">Download started. Confirm once the file is outside this browser.</p> : null}
+      <BackupConfirmButton
+        checked={savedFile}
+        label="I already saved the .vpvault file outside this browser."
+        onToggle={() => {
+          if (savedFile) {
+            setSavedFile(false);
+            return;
+          }
+          setSavedFile(true);
+          void run(async () => {
+            try {
               await confirmLocalBackup();
-              setSavedFile(true);
-            });
-          }}
-        />
-        I saved the .vpvault file outside this browser.
-      </label>
+            } catch (reason) {
+              setSavedFile(false);
+              throw reason;
+            }
+          });
+        }}
+      />
       {error ? <Notice tone="danger">{error}</Notice> : null}
     </div>
   );

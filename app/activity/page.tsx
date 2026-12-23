@@ -251,7 +251,7 @@ export default function ActivityPage() {
   async function downloadPocketVault() {
     hidePasswords();
     try {
-      const file = await exportLocalVault();
+      const file = await exportLocalVault(true);
       await offerVaultFile(file);
     } catch (reason) {
       setError(messageFrom(reason));
@@ -550,7 +550,7 @@ export default function ActivityPage() {
       </div>
       {proofHash ? <ProofCard userAddress={address} initialHash={proofHash} auto onClose={() => setProofHash("")} /> : null}
       {syncOpen ? <SyncQrModal onClose={() => setSyncOpen(false)} /> : null}
-      {scanOpen ? <QrScannerModal onClose={() => setScanOpen(false)} /> : null}
+      {scanOpen ? <QrScannerModal mode="sync" onClose={() => setScanOpen(false)} /> : null}
     </Shell>
   );
 }

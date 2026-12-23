@@ -439,7 +439,7 @@ export async function importLocalVault(file: VaultEnvelope, passphrase: string) 
       contacts: contacts.merged,
       activity: activity.merged,
       links: links.merged,
-      backupConfirmed: !localOnly || Boolean(local?.backupConfirmed) || file.v === 3,
+      backupConfirmed: true,
       backupDirty: localOnly,
     };
     const hash = await pocketStateHash(next);
@@ -478,6 +478,7 @@ export function createSyncPayload(): SyncPayloadV1 {
     contacts: secret.contacts,
     lastBackedUpHash: secret.lastBackedUpHash ?? null,
     lastBackedUpVersion: secret.lastBackedUpVersion ?? null,
+    backupConfirmed: secret.backupConfirmed,
   });
 }
 
@@ -499,12 +500,17 @@ export async function applyLocalSync(payload: SyncPayloadV1): Promise<SyncApplyC
     const hash = await pocketStateHash(plainOf(current));
     const meta = nextBackupMeta(current, clean, hash);
     current.stateHash = hash;
-    current.backupConfirmed = meta.backupConfirmed;
+    const heardBackup = clean.backupConfirmed === true || clean.lastBackedUpVersion != null;
+    current.backupConfirmed = meta.backupConfirmed || heardBackup;
     current.backupDirty = meta.backupDirty;
     if (meta.lastBackedUpHash) current.lastBackedUpHash = meta.lastBackedUpHash;
+    else if (heardBackup && clean.lastBackedUpHash) current.lastBackedUpHash = clean.lastBackedUpHash;
     else delete current.lastBackedUpHash;
-    if (meta.lastBackedUpVersion === 3) current.lastBackedUpVersion = 3;
+    if (meta.lastBackedUpVersion === 3 || (heardBackup && clean.lastBackedUpVersion === 3)) current.lastBackedUpVersion = 3;
     else delete current.lastBackedUpVersion;
+    if (current.backupConfirmed) {
+      current.backupDirty = !(current.lastBackedUpHash && current.lastBackedUpHash === hash);
+    }
     await writeSecret();
     publish();
     const addedTransactions = current.activity.filter((item) => !beforeTx.has(item.id));
@@ -519,9 +525,10 @@ export async function applyLocalSync(payload: SyncPayloadV1): Promise<SyncApplyC
   });
 }
 
-export async function exportLocalVault() {
+export async function exportLocalVault(confirmBackup = false) {
   if (!secret) throw new Error("Unlock the private pocket first.");
-  const exported: Plain = { ...plainOf(secret), backupDirty: false };
+  if (confirmBackup) secret.backupConfirmed = true;
+  const exported: Plain = { ...plainOf(secret), backupDirty: false, ...(confirmBackup ? { backupConfirmed: true } : {}) };
   const hash = await pocketStateHash(exported);
   secret.backupDirty = false;
   secret.stateHash = hash;

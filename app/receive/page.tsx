@@ -398,7 +398,7 @@ export default function ReceivePage() {
                             : error
                               ? error
                               : addressSlow
-                                ? "The shared BSC deposit address is taking longer than expected."
+                                ? "The deposit address did not load."
                                 : "Loading deposit address..."}
                         </Notice>
                         {!needsBackup && (error || addressSlow) ? (
@@ -426,7 +426,7 @@ export default function ReceivePage() {
               <div className="mt-5 grid gap-4">
                 {loadingAddress || (busy && !shared) ? (
                   <div className="grid gap-2">
-                    <p className="text-sm text-secondary">{addressSlow ? "The deposit address is taking longer than expected." : "Loading deposit address..."}</p>
+                    <p className="text-sm text-secondary">{addressSlow ? "The deposit address did not load." : "Loading deposit address..."}</p>
                     <div className="grid gap-2" aria-hidden="true">
                       <div className="h-3 w-24 animate-pulse rounded bg-hover" />
                       <div className="h-10 w-full animate-pulse rounded-lg bg-hover" />
@@ -509,7 +509,7 @@ export default function ReceivePage() {
                 </div>
               ) : addressSlow && !qr ? (
                 <div className="grid gap-3">
-                  <p className="text-sm text-secondary">The deposit address is taking longer than expected.</p>
+                  <p className="text-sm text-secondary">The deposit address did not load.</p>
                   <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={retryReceive}>
                     Retry
                   </button>

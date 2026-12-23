@@ -20,6 +20,7 @@ export interface SyncPayloadV1 {
   links?: ActivityRecord[];
   lastBackedUpHash?: string | null;
   lastBackedUpVersion?: number | null;
+  backupConfirmed?: boolean;
 }
 
 export type SyncApplyCounts = {
@@ -187,6 +188,7 @@ export function sanitizeSyncPayload(input: unknown): SyncPayloadV1 {
     if (raw.lastBackedUpVersion !== 3) fail("That sync code is not valid.");
     lastBackedUpVersion = 3;
   }
+  if (raw.backupConfirmed != null && typeof raw.backupConfirmed !== "boolean") fail("That sync code is not valid.");
   return {
     v: 1,
     address,
@@ -196,6 +198,7 @@ export function sanitizeSyncPayload(input: unknown): SyncPayloadV1 {
     ...(links.length ? { links } : {}),
     lastBackedUpHash,
     lastBackedUpVersion,
+    ...(raw.backupConfirmed === true ? { backupConfirmed: true } : {}),
   };
 }
 
