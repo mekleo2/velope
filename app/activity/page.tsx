@@ -9,6 +9,7 @@ import { useActivePocket } from "@/components/pocket-mode";
 import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
 import { useDiscreet } from "@/components/discreet";
 import { ProofCard } from "@/components/proof-card";
+import { VaultFilePicker, type VaultBackup } from "@/components/vault-file";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiGet, messageFrom } from "@/lib/client/api";
 import { passphraseAccepted } from "@/lib/client/passphrase";
@@ -55,6 +56,8 @@ export default function ActivityPage() {
   const [exportPass, setExportPass] = useState("");
   const [exportAgain, setExportAgain] = useState("");
   const [importPass, setImportPass] = useState("");
+  const [importBackup, setImportBackup] = useState<VaultBackup | null>(null);
+  const [importName, setImportName] = useState("");
   const [showExport, setShowExport] = useState(false);
   const [showExportAgain, setShowExportAgain] = useState(false);
   const [showImport, setShowImport] = useState(false);
@@ -348,6 +351,19 @@ export default function ActivityPage() {
             <Field label="Import passphrase">
               <PassphraseInput value={importPass} onChange={setImportPass} shown={showImport} onToggle={() => setShowImport((value) => !value)} />
             </Field>
+            <VaultFilePicker
+              fileName={importName}
+              onSelect={(backup, name) => {
+                setImportBackup(backup);
+                setImportName(name);
+                setError("");
+              }}
+              onInvalid={(message) => {
+                setImportBackup(null);
+                setImportName("");
+                setError(message);
+              }}
+            />
             <div className="flex flex-wrap gap-2">
               <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm disabled:opacity-50" disabled={!exportReady} onClick={async () => {
                 hidePasswords();
@@ -361,26 +377,31 @@ export default function ActivityPage() {
               }}>
                 Export .vpvault
               </button>
-              <label className="inline-flex min-h-11 cursor-pointer items-center rounded-full border border-line bg-surface-2 px-4 text-sm">
-                Import .vpvault
-                <input type="file" accept=".vpvault,application/json" className="sr-only" onChange={async (event) => {
+              <button
+                type="button"
+                className="min-h-11 rounded-full border border-line px-3 text-sm disabled:opacity-50"
+                disabled={!importBackup || !importPass}
+                onClick={async () => {
                   hidePasswords();
                   const signature = readUnlockSignature();
-                  const file = event.target.files?.[0];
-                  if (!address || !signature || !file) return;
+                  if (!address || !signature || !importBackup) return;
                   try {
-                    const parsed = JSON.parse(await file.text()) as { v?: number };
-                    if (parsed.v === 2) {
+                    if (importBackup.v === 2) {
                       setError("This file is a private pocket. Unlock it from Private pocket, not the connected-wallet backup.");
                       return;
                     }
-                    await importVault(signature, address.toLowerCase(), parsed as { salt: string; iv: string; cipher: string }, importPass);
+                    await importVault(signature, address.toLowerCase(), importBackup, importPass);
                     setRows(await listActivity(signature, address.toLowerCase()));
+                    setImportBackup(null);
+                    setImportName("");
+                    setError("");
                   } catch (reason) {
                     setError(messageFrom(reason));
                   }
-                }} />
-              </label>
+                }}
+              >
+                Import .vpvault
+              </button>
             </div>
             </>
             )}

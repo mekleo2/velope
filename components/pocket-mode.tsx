@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useAccount, useSignMessage } from "wagmi";
 import { Card, Field, Notice, Primary } from "@/components/kit";
 import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
+import { VaultFilePicker, type VaultBackup } from "@/components/vault-file";
 import { useDiscreet } from "@/components/discreet";
 import { downloadBlob } from "@/lib/client/pdf";
 import { passphraseAccepted } from "@/lib/client/passphrase";
@@ -458,20 +459,20 @@ function CreatePocketForm({ onDone }: { onDone: () => void }) {
 function ImportPocketForm({ onDone }: { onDone: () => void }) {
   const pocket = useActivePocket();
   const [passphrase, setPassphrase] = useState("");
-  const [file, setFile] = useState<File | null>(null);
+  const [backup, setBackup] = useState<VaultBackup | null>(null);
+  const [fileName, setFileName] = useState("");
   const [ack, setAck] = useState(false);
   const [error, setError] = useState("");
   const fields = useHiddenPassphrase();
-  const ready = Boolean(file && passphrase && (!pocket.local.saved || ack));
+  const ready = Boolean(backup && passphrase && (!pocket.local.saved || ack));
 
   async function submit() {
-    if (!file) return;
+    if (!backup) return;
     fields.hide();
     setError("");
     try {
-      const parsed = JSON.parse(await file.text()) as { v?: number };
       try {
-        await importLocalVault(parsed, passphrase);
+        await importLocalVault(backup, passphrase);
       } catch (reason) {
         if (reason instanceof VaultVersionError) {
           throw new Error("This file has history only. Connect a wallet, then import it from Activity.");
@@ -501,11 +502,18 @@ function ImportPocketForm({ onDone }: { onDone: () => void }) {
         </label>
       ) : null}
       <Field label=".vpvault file">
-        <input
-          type="file"
-          accept=".vpvault,application/json"
-          className="block w-full text-sm"
-          onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+        <VaultFilePicker
+          fileName={fileName}
+          onSelect={(next, name) => {
+            setBackup(next);
+            setFileName(name);
+            setError("");
+          }}
+          onInvalid={(message) => {
+            setBackup(null);
+            setFileName("");
+            setError(message);
+          }}
         />
       </Field>
       <Field label="Passphrase">
