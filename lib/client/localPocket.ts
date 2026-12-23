@@ -2,6 +2,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { openVaultDb, saveActivity, saveCashLink } from "@/lib/client/vault";
 import { readUnlockSignature } from "@/lib/client/session";
 import { assertPocketPassphrase } from "@/lib/client/passphrase";
+import { isPocketEnvelope, openVault, sealVault, validatePocketPayload, type VaultEnvelope } from "@/lib/client/vaultFile";
 import type { ActivityRecord, ContactRecord } from "@/lib/types";
 
 export const LOCAL_ITERATIONS = 600_000;
@@ -366,22 +367,23 @@ export async function unlockLocalPocket(passphrase: string) {
   });
 }
 
-export async function importLocalVault(file: { v?: number; iterations?: number; salt?: string; iv?: string; cipher?: string }, passphrase: string) {
-  if (file.v !== 2) throw new VaultVersionError("This file has history only. Connect a wallet, then import it from Activity.");
-  if (file.iterations !== LOCAL_ITERATIONS || !file.salt || !file.iv || !file.cipher) {
-    throw new Error("This .vpvault file is not a private-pocket backup.");
-  }
+export async function importLocalVault(file: VaultEnvelope, passphrase: string) {
+  if (!isPocketEnvelope(file)) throw new VaultVersionError("This file has history only. Connect a wallet, then import it from Activity.");
   return withBusy(async () => {
-    const salt = b64ToBytes(file.salt as string);
-    const key = await deriveKey(passphrase, salt, LOCAL_ITERATIONS);
-    let plain: Plain;
-    try {
-      plain = await decryptPlain(key, file.iv as string, file.cipher as string);
-    } catch {
-      throw new Error("That passphrase did not open this pocket.");
-    }
-    adopt({ ...plain, backupDirty: false }, key, salt);
-    await writeSecret();
+    const opened = await openVault(file, passphrase);
+    const plain = validatePocketPayload(opened.payload);
+    const next: Plain = { ...plain, backupDirty: false };
+    const packed = await encryptPlain(opened.key, next);
+    await writeRow({
+      v: 2,
+      kdf: "PBKDF2-SHA-256",
+      iterations: LOCAL_ITERATIONS,
+      salt: bytesToB64(opened.salt),
+      iv: packed.iv,
+      cipher: packed.cipher,
+      address: next.address,
+    });
+    adopt(next, opened.key, opened.salt);
     await askPersist();
   });
 }
@@ -391,16 +393,7 @@ export async function exportLocalVault() {
   secret.backupDirty = false;
   await writeSecret();
   publish();
-  const row = await readRow();
-  if (!row) throw new Error("The private pocket backup could not be read.");
-  return {
-    v: 2 as const,
-    kdf: "PBKDF2-SHA-256" as const,
-    iterations: LOCAL_ITERATIONS,
-    salt: row.salt,
-    iv: row.iv,
-    cipher: row.cipher,
-  };
+  return sealVault(secret.key, "pocket", plainOf(secret), secret.salt, LOCAL_ITERATIONS);
 }
 
 export async function confirmLocalBackup() {

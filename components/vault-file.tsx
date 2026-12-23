@@ -1,39 +1,10 @@
 "use client";
 
 import type { ChangeEvent } from "react";
+import { readVaultBackup, VAULT_FILE_ERROR, type VaultEnvelope } from "@/lib/client/vaultFile";
 
-export const VAULT_FILE_ERROR = "Select a valid .vpvault backup file.";
-
-export type VaultBackup = {
-  v: 1 | 2;
-  kdf?: string;
-  iterations?: number;
-  salt: string;
-  iv: string;
-  cipher: string;
-};
-
-function isVaultBackup(value: unknown): value is VaultBackup {
-  if (!value || typeof value !== "object") return false;
-  const file = value as Record<string, unknown>;
-  if (file.v !== 1 && file.v !== 2) return false;
-  if (file.kdf !== undefined && file.kdf !== "PBKDF2-SHA-256") return false;
-  if (typeof file.salt !== "string" || file.salt.length < 8) return false;
-  if (typeof file.iv !== "string" || file.iv.length < 8) return false;
-  if (typeof file.cipher !== "string" || file.cipher.length < 8) return false;
-  return true;
-}
-
-export async function readVaultBackup(file: File): Promise<VaultBackup> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(await file.text());
-  } catch {
-    throw new Error(VAULT_FILE_ERROR);
-  }
-  if (!isVaultBackup(parsed)) throw new Error(VAULT_FILE_ERROR);
-  return parsed;
-}
+export { VAULT_FILE_ERROR };
+export type VaultBackup = VaultEnvelope;
 
 function FileIcon() {
   return (
@@ -64,12 +35,13 @@ export function VaultFilePicker({
   async function onChange(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
     const picked = input.files?.[0];
-    input.value = "";
-    if (!picked) return;
     try {
+      if (!picked) return;
       onSelect(await readVaultBackup(picked), picked.name);
     } catch (reason) {
       onInvalid(reason instanceof Error ? reason.message : VAULT_FILE_ERROR);
+    } finally {
+      input.value = "";
     }
   }
 

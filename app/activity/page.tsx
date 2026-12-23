@@ -18,6 +18,7 @@ import { buildReceiptPdf, downloadBlob } from "@/lib/client/pdf";
 import { ACTIVITY_REFRESH, humanActivityAmount } from "@/lib/client/pocket";
 import { readUnlockSignature } from "@/lib/client/session";
 import { exportVault, importVault, listActivity, listCashLinks, listContacts, saveActivity, saveCashLink, saveContact } from "@/lib/client/vault";
+import { isPocketEnvelope } from "@/lib/client/vaultFile";
 import type { ActivityRecord, ContactRecord } from "@/lib/types";
 
 const OPEN_STATUS = new Set(["PROCESSING", "PENDING_DEPOSIT", "KNOWN_DEPOSIT_TX"]);
@@ -386,7 +387,7 @@ export default function ActivityPage() {
                   const signature = readUnlockSignature();
                   if (!address || !signature || !importBackup) return;
                   try {
-                    if (importBackup.v === 2) {
+                    if (isPocketEnvelope(importBackup)) {
                       setError("This file is a private pocket. Unlock it from Private pocket, not the connected-wallet backup.");
                       return;
                     }

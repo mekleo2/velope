@@ -9,8 +9,11 @@ export function maskClaimUrl(url: string) {
   return `${base}#${hash.slice(0, 6)}••••${hash.slice(-4)}`;
 }
 
+const UNSAFE_URL = /javascript\s*:|data\s*:|vbscript\s*:/i;
+
 export function MaskedLink({ url }: { url: string }) {
   const [shown, setShown] = useState(false);
+  const shareable = !UNSAFE_URL.test(url);
   return (
     <div className="discreet grid gap-2">
       <p className="break-all font-mono text-xs">{shown ? url : maskClaimUrl(url)}</p>
@@ -19,12 +22,16 @@ export function MaskedLink({ url }: { url: string }) {
           {shown ? "Hide" : "Reveal"}
         </button>
         <CopyButton value={url} />
-        <a className="min-h-11 rounded-full border border-line px-3 py-2 text-sm" href={`https://t.me/share/url?url=${encodeURIComponent(url)}`}>
-          Telegram
-        </a>
-        <a className="min-h-11 rounded-full border border-line px-3 py-2 text-sm" href={`https://wa.me/?text=${encodeURIComponent(url)}`}>
-          WhatsApp
-        </a>
+        {shareable ? (
+          <a className="min-h-11 rounded-full border border-line px-3 py-2 text-sm" href={`https://t.me/share/url?url=${encodeURIComponent(url)}`}>
+            Telegram
+          </a>
+        ) : null}
+        {shareable ? (
+          <a className="min-h-11 rounded-full border border-line px-3 py-2 text-sm" href={`https://wa.me/?text=${encodeURIComponent(url)}`}>
+            WhatsApp
+          </a>
+        ) : null}
       </div>
     </div>
   );

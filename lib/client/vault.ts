@@ -1,6 +1,15 @@
 import type { ActivityRecord, ContactRecord } from "@/lib/types";
 import { humanActivityAmount } from "@/lib/client/pocket";
 import { assertPocketPassphrase } from "@/lib/client/passphrase";
+import {
+  deriveVaultKey,
+  isHistoryEnvelope,
+  openVault,
+  sealVault,
+  validateHistoryPayload,
+  VAULT_ITERATIONS,
+  type VaultEnvelope,
+} from "@/lib/client/vaultFile";
 
 const DB_NAME = "velope";
 const ACTIVITY = "activity";
@@ -43,6 +52,14 @@ async function aesKey(signature: Uint8Array, address: string) {
     false,
     ["encrypt", "decrypt"],
   );
+}
+
+async function encryptBlob(key: CryptoKey, value: unknown) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(value))),
+  );
+  return { iv: bytesToB64(iv), cipher: bytesToB64(cipher) };
 }
 
 function bytesToB64(bytes: Uint8Array) {
@@ -173,37 +190,51 @@ export async function exportVault(signature: Uint8Array, address: string, passph
     links: await listCashLinks(signature, address),
   };
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey(
-    { name: "PBKDF2", salt, iterations: 150000, hash: "SHA-256" },
-    material,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt"],
-  );
-  const cipher = new Uint8Array(
-    await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(payload))),
-  );
-  return { v: 1, kdf: "PBKDF2-SHA-256", iterations: 150000, salt: bytesToB64(salt), iv: bytesToB64(iv), cipher: bytesToB64(cipher) };
+  const key = await deriveVaultKey(passphrase, salt, VAULT_ITERATIONS);
+  return sealVault(key, "history", payload, salt, VAULT_ITERATIONS);
 }
 
-export async function importVault(signature: Uint8Array, address: string, file: { salt: string; iv: string; cipher: string }, passphrase: string) {
-  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey(
-    { name: "PBKDF2", salt: b64ToBytes(file.salt), iterations: 150000, hash: "SHA-256" },
-    material,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["decrypt"],
-  );
-  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64ToBytes(file.iv) }, key, b64ToBytes(file.cipher));
-  const payload = JSON.parse(new TextDecoder().decode(plain)) as {
-    activity?: ActivityRecord[];
-    contacts?: ContactRecord[];
-    links?: ActivityRecord[];
-  };
-  for (const record of payload.activity ?? []) await saveActivity(signature, address, record);
-  for (const contact of payload.contacts ?? []) await saveContact(signature, address, contact);
-  for (const link of payload.links ?? []) await saveCashLink(signature, address, link);
+export async function importVault(signature: Uint8Array, address: string, file: VaultEnvelope, passphrase: string) {
+  if (!isHistoryEnvelope(file)) {
+    throw new Error("This file is a private pocket. Unlock it from Private pocket, not the connected-wallet backup.");
+  }
+  const opened = await openVault(file, passphrase);
+  const payload = validateHistoryPayload(opened.payload);
+  const key = await aesKey(signature, address);
+  const activity = await Promise.all(payload.activity.map(async (record) => {
+    const stored = storedRecord(record);
+    return { id: stored.id, ...(await encryptBlob(key, stored)) };
+  }));
+  const contacts = await Promise.all(payload.contacts.map(async (contact) => ({ id: contact.id, ...(await encryptBlob(key, contact)) })));
+  const links = await Promise.all(payload.links.map(async (record) => {
+    const stored = storedRecord(record);
+    return { id: stored.id, ...(await encryptBlob(key, stored)) };
+  }));
+  const db = await openDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([ACTIVITY, CONTACTS, LINKS], "readwrite");
+      let settled = false;
+      const fail = () => {
+        if (settled) return;
+        settled = true;
+        reject(tx.error ?? new Error("The vault import could not be saved."));
+      };
+      tx.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      tx.onerror = fail;
+      tx.onabort = fail;
+      const activityStore = tx.objectStore(ACTIVITY);
+      const contactStore = tx.objectStore(CONTACTS);
+      const linkStore = tx.objectStore(LINKS);
+      for (const row of activity) activityStore.put(row);
+      for (const row of contacts) contactStore.put(row);
+      for (const row of links) linkStore.put(row);
+    });
+  } finally {
+    db.close();
+  }
 }
