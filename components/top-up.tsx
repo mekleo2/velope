@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { useAccount, useDisconnect, useSendTransaction, useSignMessage, useSwitchChain, useWriteContract } from "wagmi";
 import { bsc } from "wagmi/chains";
 import { Card, Field, Notice, Primary, inputClass } from "@/components/kit";
-import { apiGet, apiPost, messageFrom } from "@/lib/client/api";
-import { signAuthPayload } from "@/lib/client/erc191";
+import { ApiError, apiGet, apiPost, messageFrom } from "@/lib/client/api";
+import { normalizeErc191Signature, signAuthPayload } from "@/lib/client/erc191";
 import { formatWalletError } from "@/lib/client/wallet-error";
 import {
   formatDisplay,
@@ -14,7 +14,6 @@ import {
   parseUnits,
   quoteOf,
   requestBalanceRefresh,
-  signIntent,
   spendableBalances,
   ACTIVITY_REFRESH,
   isNativeToken,
@@ -40,6 +39,16 @@ const erc20Transfer = [
 
 function short(address: string) {
   return `${address.slice(0, 6)}…${address.slice(-4)}`;
+}
+
+function stepError(step: string, reason: unknown) {
+  const status = reason instanceof ApiError ? reason.status : undefined;
+  const detail = messageFrom(reason);
+  return status ? `[${step} ${status}] ${detail}` : `[${step}] ${detail}`;
+}
+
+function depositMissing(reason: unknown) {
+  return reason instanceof ApiError && reason.status === 404 && /deposit address/i.test(messageFrom(reason)) && /not found/i.test(messageFrom(reason));
 }
 
 export function TopUpCard({
@@ -162,42 +171,77 @@ export function TopUpCard({
     try {
       const session = await ensureWalletSession(wallet);
       if (!session) throw new Error("Sign in with the main wallet again.");
-      const quoted = await apiPost(
-        "/api/quote",
-        {
-          kind: "internal",
-          refundTo: wallet.toLowerCase(),
-          recipient: pocketAddress.toLowerCase(),
-          originAsset: privateRow.assetId,
-          destinationAsset: privateRow.assetId,
-          amount: parseUnits(amount, privateRow.decimals),
-          swapType: "EXACT_INPUT",
-        },
-        session,
-      );
+      let quoted: unknown;
+      try {
+        quoted = await apiPost(
+          "/api/quote",
+          {
+            kind: "internal",
+            refundTo: wallet.toLowerCase(),
+            recipient: pocketAddress.toLowerCase(),
+            originAsset: privateRow.assetId,
+            destinationAsset: privateRow.assetId,
+            amount: parseUnits(amount, privateRow.decimals),
+            swapType: "EXACT_INPUT",
+          },
+          session,
+        );
+      } catch (reason) {
+        throw new Error(stepError("quote", reason));
+      }
       const envelope = quoteOf(quoted);
       const intentDeposit = envelope?.quote?.depositAddress;
-      if (!intentDeposit) throw new Error("1Click did not return a deposit address for this private transfer.");
-      await signIntent({
-        depositAddress: intentDeposit,
-        signer: wallet,
-        signMessageAsync,
-        session,
-      });
+      if (!intentDeposit) throw new Error("[quote] 1Click did not return a deposit address for this private transfer.");
+      const signerId = wallet.toLowerCase() as `0x${string}`;
+      let generated: { intent?: { standard?: string; payload?: unknown } };
+      try {
+        generated = (await apiPost("/api/intent/generate", {
+          signerId,
+          depositAddress: intentDeposit,
+        })) as { intent?: { standard?: string; payload?: unknown } };
+      } catch (reason) {
+        if (!depositMissing(reason)) throw new Error(stepError("generate-intent", reason));
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        try {
+          generated = (await apiPost("/api/intent/generate", {
+            signerId,
+            depositAddress: intentDeposit,
+          })) as { intent?: { standard?: string; payload?: unknown } };
+        } catch (retry) {
+          throw new Error(stepError("generate-intent", retry));
+        }
+      }
+      if (generated.intent?.standard !== "erc191" || typeof generated.intent.payload !== "string") {
+        throw new Error("[generate-intent] 1Click did not return an erc191 string payload. Nothing was rewritten.");
+      }
+      const payload = generated.intent.payload;
+      const signatureHex = await signMessageAsync({ message: payload });
+      const normalized = normalizeErc191Signature(signatureHex);
+      try {
+        await apiPost("/api/intent/submit", {
+          signedData: { standard: "erc191", payload, signature: normalized.signature },
+        });
+      } catch (reason) {
+        throw new Error(stepError("submit-intent", reason));
+      }
       const memo = envelope?.quote?.depositMemo;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        const query = new URLSearchParams({ depositAddress: intentDeposit });
-        if (memo) query.set("depositMemo", memo);
-        const status = (await apiGet(`/api/status?${query.toString()}`)) as { status?: string; statusPayload?: { status?: string } };
-        const name = status.statusPayload?.status || status.status || "";
-        if (["SUCCESS", "FAILED", "REFUNDED"].includes(name)) break;
-        await new Promise((resolve) => setTimeout(resolve, 2000));
+      try {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const query = new URLSearchParams({ depositAddress: intentDeposit });
+          if (memo) query.set("depositMemo", memo);
+          const status = (await apiGet(`/api/status?${query.toString()}`)) as { status?: string; statusPayload?: { status?: string } };
+          const name = status.statusPayload?.status || status.status || "";
+          if (["SUCCESS", "FAILED", "REFUNDED"].includes(name)) break;
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+      } catch (reason) {
+        throw new Error(stepError("status", reason));
       }
       await loadPrivateBalances();
       requestBalanceRefresh();
       setPrivateDone(true);
     } catch (reason) {
-      setError(formatWalletError(reason));
+      setError(reason instanceof Error && reason.message.startsWith("[") ? reason.message : formatWalletError(reason));
     } finally {
       setBusy(false);
     }

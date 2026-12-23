@@ -82,7 +82,6 @@ export async function POST(request: Request) {
                 refundType: "CONFIDENTIAL_INTENTS",
                 refundTo: account,
                 recipient,
-                confidentiality: "basic",
               }
           : {
               ...shared,
