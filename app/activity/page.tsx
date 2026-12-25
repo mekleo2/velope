@@ -17,7 +17,8 @@ import { Field, Notice, Primary, Segmented, Shell, inputClass } from "@/componen
 import { apiGet, messageFrom } from "@/lib/client/api";
 import { passphraseAccepted } from "@/lib/client/passphrase";
 import { exportLocalVault, listLocalActivity, listLocalContacts, listLocalLinks, peekLocalKey, saveLocalActivity, saveLocalContact, saveLocalLink } from "@/lib/client/localPocket";
-import { buildReceiptPdf, downloadBlob, offerVaultFile } from "@/lib/client/pdf";
+import { buildReceiptPdf, downloadBlob, offerVaultFile, vaultDownloadName } from "@/lib/client/pdf";
+import { cashPhase, cashPhaseLabel, type CashPhase } from "@/lib/client/history";
 import { localBackupCopy } from "@/lib/client/pocketSync";
 import { PAYOUT_CHAINS } from "@/lib/client/suite";
 import { ACTIVITY_REFRESH, humanActivityAmount } from "@/lib/client/pocket";
@@ -104,7 +105,7 @@ export default function ActivityPage() {
   const [contactAddress, setContactAddress] = useState("");
   const [contactChain, setContactChain] = useState("bsc");
   const [contactNote, setContactNote] = useState("");
-  const [claimed, setClaimed] = useState<Record<string, boolean>>({});
+  const [phases, setPhases] = useState<Record<string, CashPhase>>({});
   const [reveal, setReveal] = useState(false);
   const [revealed, setRevealed] = useState("");
   const [syncOpen, setSyncOpen] = useState(false);
@@ -169,22 +170,23 @@ export default function ActivityPage() {
     setRows(next);
     setLinks(nextLinks);
     const holders = nextLinks.filter((link) => link.counterparty && isAddress(link.counterparty));
-    if (!holders.length) return;
+    if (!holders.length) {
+      setPhases({});
+      return;
+    }
     const client = createPublicClient({ chain: bsc, transport });
-    const flags: Record<string, boolean> = {};
+    const flags: Record<string, CashPhase> = {};
     await Promise.all(
       holders.map(async (link) => {
         try {
           const balance = await client.getBalance({ address: link.counterparty as `0x${string}` });
-          const age = Date.now() - Date.parse(link.createdAt);
-          const funded = (link.status ?? "").toUpperCase() === "SUCCESS" || age > 2 * 60 * 1000;
-          flags[link.counterparty!.toLowerCase()] = balance === 0n && funded;
+          flags[link.counterparty!.toLowerCase()] = cashPhase(link.status, balance === 0n);
         } catch {
-          flags[link.counterparty!.toLowerCase()] = false;
+          flags[link.counterparty!.toLowerCase()] = cashPhase(link.status, false);
         }
       }),
     );
-    setClaimed(flags);
+    setPhases(flags);
   }
 
   useEffect(() => {
@@ -252,7 +254,7 @@ export default function ActivityPage() {
     hidePasswords();
     try {
       const file = await exportLocalVault(true);
-      await offerVaultFile(file);
+      await offerVaultFile(file, vaultDownloadName(pocket.address ?? pocket.local.address));
     } catch (reason) {
       setError(messageFrom(reason));
     }
@@ -298,7 +300,8 @@ export default function ActivityPage() {
                             <span className="font-mono text-[11px] tabular-nums text-muted">{new Date(row.createdAt).toLocaleString()}</span>
                           </div>
                         </div>
-                        {row.kind === "cash" && row.counterparty && claimed[row.counterparty.toLowerCase()] ? <p className="mt-1 text-xs text-muted">Claimed</p> : null}
+                        {row.kind === "cash" && row.counterparty && phases[row.counterparty.toLowerCase()] === "claimed" ? <p className="mt-1 text-xs text-muted">Claimed</p> : null}
+                        {row.kind === "cash" && row.counterparty && phases[row.counterparty.toLowerCase()] === "funding" ? <p className="mt-1 text-xs text-muted">Funding...</p> : null}
                         {row.txHash ? <div className="mt-2"><HashCopy value={row.txHash} /></div> : null}
                         <div className="mt-3 flex flex-wrap gap-2">
                           {row.txHash ? (
@@ -324,21 +327,32 @@ export default function ActivityPage() {
                   })}
                 </ul>
                 {links.filter((link) => link.privateKey).map((link) => {
-                  const swept = Boolean(link.counterparty && claimed[link.counterparty.toLowerCase()]);
+                  const phase = (link.counterparty && phases[link.counterparty.toLowerCase()]) || cashPhase(link.status, false);
+                  const tone = phase === "failed" ? "text-danger" : phase === "ready" ? "text-ok" : "text-muted";
                   return (
                     <div key={link.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-sm">Cash link · <span className="discreet font-mono tabular-nums">{shownAmount(link.amount)} {link.symbol}</span></p>
-                        {swept ? <span className="tag text-muted">Claimed</span> : null}
+                        <span className={`tag ${tone}`}>{cashPhaseLabel(phase)}</span>
                       </div>
-                      <div className="mt-2">
-                        <MaskedLink url={`${typeof window === "undefined" ? "" : window.location.origin}/claim#${link.privateKey}`} />
-                      </div>
-                      {swept ? null : (
+                      {phase === "ready" ? (
+                        <div className="mt-2">
+                          <MaskedLink url={`${typeof window === "undefined" ? "" : window.location.origin}/claim#${link.privateKey}`} />
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-sm text-secondary">
+                          {phase === "failed"
+                            ? "Funding failed. Share stays off for this link."
+                            : phase === "claimed"
+                              ? "This link has no BNB left."
+                              : "Funding on BSC... Share stays off until it settles."}
+                        </p>
+                      )}
+                      {phase === "ready" || phase === "funding" ? (
                         <button type="button" className={`mt-2 ${secondary}`} onClick={() => { window.location.href = `/claim#${link.privateKey}`; }}>
                           Reclaim
                         </button>
-                      )}
+                      ) : null}
                     </div>
                   );
                 })}
@@ -445,7 +459,7 @@ export default function ActivityPage() {
                           return;
                         }
                         const file = await exportVault(signature, address.toLowerCase(), exportPass);
-                        downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), "velope.vpvault");
+                        downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), vaultDownloadName(address));
                       }}>
                         Export .vpvault
                       </button>
@@ -481,9 +495,7 @@ export default function ActivityPage() {
                   <div className="rounded-xl border border-white/10 bg-[#1B1E23] p-4">
                     <p className="text-sm font-medium">Encrypted sync QR</p>
                     <p className="mt-1 text-sm text-secondary">
-                      {pocket.local.unlocked
-                        ? "Move history, memos, contacts, and backup status to another device that already has this pocket unlocked. The code never contains the key. No server, database, or relay is used."
-                        : "Unlock this pocket on both devices to sync. The code never contains the key, and nothing is uploaded."}
+                      Syncs compact history, memos, contacts, and backup status between unlocked devices — never your key or passphrase. Full raw receipts stay on the originating device or in .vpvault.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <button

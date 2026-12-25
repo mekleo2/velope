@@ -1,5 +1,5 @@
 import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
-import { parseUnits } from "@/lib/client/pocket";
+import { formatUnits, parseUnits } from "@/lib/client/pocket";
 
 export const PAYOUT_CHAINS = [
   { id: "bsc", label: "BSC", match: ["bsc", "bnb"] },
@@ -35,15 +35,103 @@ export function bnbAmountForUsd(token: TokenInfo, usd: number) {
   return base.toString();
 }
 
-export function parseCsv(text: string) {
-  const rows = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line && !/^address\b/i.test(line))
-    .map((line) => {
-      const [address = "", amount = "", ...memo] = line.split(",").map((part) => part.trim());
-      return { address, amount, memo: memo.join(","), state: "" };
-    });
+function splitCsvLine(line: string): { fields: string[] } | { error: "unclosed quote" } {
+  const fields: string[] = [];
+  let current = "";
+  let quoted = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quoted) {
+      if (char === '"') {
+        if (line[index + 1] === '"') {
+          current += '"';
+          index += 1;
+        } else quoted = false;
+      } else current += char;
+      continue;
+    }
+    if (char === '"') {
+      quoted = true;
+      continue;
+    }
+    if (char === ",") {
+      fields.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  if (quoted) return { error: "unclosed quote" };
+  fields.push(current.trim());
+  return { fields };
+}
+
+function chainLabel(chain: string) {
+  return PAYOUT_CHAINS.find((entry) => entry.id === chain)?.label ?? chain.toUpperCase();
+}
+
+function chainAddressOk(address: string, chain: string) {
+  const name = chain.toLowerCase();
+  if (["bsc", "eth", "ethereum", "base", "arb", "arbitrum"].includes(name)) return /^0x[a-fA-F0-9]{40}$/.test(address);
+  if (name === "sol" || name === "solana") return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address);
+  if (name === "zec" || name === "zcash") return /^[tz][a-zA-Z0-9]{20,120}$/.test(address);
+  return false;
+}
+
+function amountIssue(amount: string) {
+  const cleaned = amount.trim().replace(/^\./, "0.");
+  if (!cleaned) return "amount must be greater than 0";
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) return "invalid number";
+  if (!/^(?:[1-9]\d*|0\.\d*[1-9]\d*)$/.test(cleaned)) return "amount must be greater than 0";
+  return "";
+}
+
+export function payoutIssues(rows: Array<{ address: string; amount: string }>, chain: string) {
+  const issues: string[] = [];
+  const label = chainLabel(chain);
+  if (!rows.length) issues.push("Add at least one recipient.");
+  if (rows.length > 10) issues.push("CSV is capped at 10 recipients.");
+  rows.forEach((row, index) => {
+    const lineNo = index + 1;
+    if (!chainAddressOk(row.address.trim(), chain)) issues.push(`Row ${lineNo}: invalid ${label} address`);
+    const amountProblem = amountIssue(row.amount);
+    if (amountProblem) issues.push(`Row ${lineNo}: ${amountProblem}`);
+  });
+  return issues;
+}
+
+export function parseCsv(text: string, chain = "bsc") {
+  const issues: string[] = [];
+  const rows: Array<{ address: string; amount: string; memo: string; state: string }> = [];
+  const label = chainLabel(chain);
+  let headerSkipped = false;
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const lineNo = index + 1;
+    const line = raw.trim();
+    if (!line) return;
+    if (!headerSkipped && /^"?address\b/i.test(line)) {
+      headerSkipped = true;
+      return;
+    }
+    headerSkipped = true;
+    const parsed = splitCsvLine(line);
+    if ("error" in parsed) {
+      issues.push(`Row ${lineNo}: unclosed quote`);
+      return;
+    }
+    if (parsed.fields.length < 2 || parsed.fields.length > 3) {
+      issues.push(`Row ${lineNo}: expected address,amount[,memo]`);
+      return;
+    }
+    const [address, amount, memo = ""] = parsed.fields;
+    if (!chainAddressOk(address, chain)) issues.push(`Row ${lineNo}: invalid ${label} address`);
+    const amountProblem = amountIssue(amount);
+    if (amountProblem) issues.push(`Row ${lineNo}: ${amountProblem}`);
+    if (!issues.some((issue) => issue.startsWith(`Row ${lineNo}:`))) {
+      rows.push({ address, amount: amount.trim().replace(/^\./, "0."), memo, state: "" });
+    }
+  });
+  if (issues.length) throw new Error(issues.join("\n"));
   if (rows.length > 10) throw new Error("CSV is capped at 10 recipients.");
   if (!rows.length) throw new Error("The CSV needs at least one address,amount,memo row.");
   return rows;
@@ -75,12 +163,55 @@ export function feeLine() {
   return "Velope app fee: 0% (no appFees requested). 1Click quote includes solver spread and network fee.";
 }
 
-export function feeSummary(quote?: QuoteEnvelope | null) {
+function feeAmount(raw: string | undefined, decimals: number | undefined, symbol: string) {
+  if (!raw) return "";
+  if (!/^\d+$/.test(raw) || decimals == null) return "";
+  if (raw === "0") return "";
+  return `${formatUnits(raw, decimals)} ${symbol}`;
+}
+
+export function feeSummary(
+  quote?: QuoteEnvelope | null,
+  options?: { fromSymbol?: string; toSymbol?: string; fromDecimals?: number; toDecimals?: number },
+) {
   const inner = quote?.quote as { withdrawFee?: string; refundFee?: string } | undefined;
   const bits = ["Velope app fee: 0% (no appFees requested)"];
-  const quoted = [inner?.withdrawFee ? `withdraw ${inner.withdrawFee}` : "", inner?.refundFee ? `refund ${inner.refundFee}` : ""].filter(Boolean);
-  bits.push(quoted.length ? quoted.join(", ") : "1Click quote includes solver spread/network fee");
+  const withdrawText = feeAmount(inner?.withdrawFee, options?.toDecimals, options?.toSymbol || "");
+  const refundText = feeAmount(inner?.refundFee, options?.fromDecimals, options?.fromSymbol || "");
+  if (withdrawText) bits.push(`withdraw ${withdrawText}`);
+  if (refundText) bits.push(`refund ${refundText}`);
+  if (!withdrawText && !refundText) bits.push("1Click quote includes solver spread/network fee");
   return bits.join(" · ");
+}
+
+export function batchFeeLine(
+  quotes: Array<QuoteEnvelope | null | undefined>,
+  options?: { fromSymbol?: string; toSymbol?: string; fromDecimals?: number; toDecimals?: number },
+) {
+  let withdraw = 0n;
+  let refund = 0n;
+  let sawWithdraw = false;
+  let sawRefund = false;
+  for (const quote of quotes) {
+    const inner = quote?.quote as { withdrawFee?: string; refundFee?: string } | undefined;
+    if (inner?.withdrawFee && /^\d+$/.test(inner.withdrawFee)) {
+      withdraw += BigInt(inner.withdrawFee);
+      sawWithdraw = true;
+    }
+    if (inner?.refundFee && /^\d+$/.test(inner.refundFee)) {
+      refund += BigInt(inner.refundFee);
+      sawRefund = true;
+    }
+  }
+  return feeSummary(
+    {
+      quote: {
+        ...(sawWithdraw ? { withdrawFee: withdraw.toString() } : {}),
+        ...(sawRefund ? { refundFee: refund.toString() } : {}),
+      },
+    } as QuoteEnvelope,
+    options,
+  );
 }
 
 export type InvoicePayload = {

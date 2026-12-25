@@ -1,4 +1,15 @@
-import { bearerFrom, jsonError, oneClick } from "@/lib/server/oneclick";
+import { bearerFrom, jsonError, oneClick, OneClickError } from "@/lib/server/oneclick";
+
+function orderError(error: unknown) {
+  if (error instanceof OneClickError) {
+    const raw = error.message;
+    const message = /rabbitmq|amqp|exchange|routing key|broker|timed out|timeout|ECONNRESET|socket hang up/i.test(raw)
+      ? "Limit order service timed out — check your amount/price and try again."
+      : raw;
+    return Response.json({ message }, { status: error.status });
+  }
+  return jsonError(error);
+}
 
 function orderPath(orderId: string) {
   if (!/^[\w.-]{4,160}$/.test(orderId)) throw new Error("Order id is not valid.");
@@ -12,6 +23,6 @@ export async function GET(request: Request, context: { params: Promise<{ orderId
     const { orderId } = await context.params;
     return Response.json(await oneClick(orderPath(orderId), { bearer }));
   } catch (error) {
-    return jsonError(error);
+    return orderError(error);
   }
 }

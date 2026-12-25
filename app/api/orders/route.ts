@@ -1,5 +1,16 @@
 import { quoteDeadline, requireAccount, requireAmount, requireAssetId } from "@/lib/server/addresses";
-import { bearerFrom, jsonError, oneClick } from "@/lib/server/oneclick";
+import { bearerFrom, jsonError, oneClick, OneClickError } from "@/lib/server/oneclick";
+
+function orderError(error: unknown) {
+  if (error instanceof OneClickError) {
+    const raw = error.message;
+    const message = /rabbitmq|amqp|exchange|routing key|broker|timed out|timeout|ECONNRESET|socket hang up/i.test(raw)
+      ? "Limit order service timed out — check your amount/price and try again."
+      : raw;
+    return Response.json({ message }, { status: error.status });
+  }
+  return jsonError(error);
+}
 
 export async function GET(request: Request) {
   try {
@@ -8,7 +19,7 @@ export async function GET(request: Request) {
     const listed = await oneClick("/v0/orders?page[size]=50", { bearer });
     return Response.json(listed ?? { data: [] });
   } catch (error) {
-    return jsonError(error);
+    return orderError(error);
   }
 }
 
@@ -28,7 +39,8 @@ export async function POST(request: Request) {
     if (body.side !== "SELL" && body.side !== "BUY") {
       return Response.json({ message: "Side must be SELL or BUY." }, { status: 400 });
     }
-    if (typeof body.price !== "string" || !/^\d+(\.\d+)?$/.test(body.price) || Number(body.price) <= 0) {
+    const price = typeof body.price === "string" ? body.price.trim().replace(/^\./, "0.") : "";
+    if (!/^\d+(\.\d+)?$/.test(price) || !(Number(price) > 0) || !Number.isFinite(Number(price))) {
       return Response.json({ message: "Price must be quote tokens per 1 base token." }, { status: 400 });
     }
     const account = requireAccount(body.account);
@@ -41,7 +53,7 @@ export async function POST(request: Request) {
           quoteAsset: requireAssetId(body.quoteAsset, "quoteAsset"),
           quantity: requireAmount(body.quantity),
           side: body.side,
-          price: body.price,
+          price,
           depositType: "CONFIDENTIAL_INTENTS",
           refundTo: account,
           refundType: "CONFIDENTIAL_INTENTS",
@@ -56,6 +68,6 @@ export async function POST(request: Request) {
     const created = await oneClick("/v0/orders", { method: "POST", body: JSON.stringify(payload), bearer });
     return Response.json(created);
   } catch (error) {
-    return jsonError(error);
+    return orderError(error);
   }
 }

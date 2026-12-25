@@ -438,7 +438,7 @@ export function TopUpCard({
               )}
               <Field label="Amount">
                 <div className="flex gap-2">
-                  <input className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+                  <input id="topup-private-amount" name="amount" className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
                   <button
                     type="button"
                     className="min-h-11 rounded-full border border-line px-3 text-sm"
@@ -500,7 +500,7 @@ export function TopUpCard({
           </div>
           <Field label="Amount">
             <div className="flex gap-2">
-              <input className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+              <input id="topup-amount" name="amount" className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
               <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" onClick={() => void fillMax()}>
                 Max
               </button>

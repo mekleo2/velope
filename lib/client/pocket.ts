@@ -84,12 +84,14 @@ export function formatUnits(raw: string, decimals: number) {
 }
 
 export function parseUnits(human: string, decimals: number) {
-  const cleaned = human.trim();
+  const cleaned = human.trim().replace(/^\./, "0.");
   if (!/^\d+(\.\d+)?$/.test(cleaned)) throw new Error("Enter a positive amount");
   const [whole, fraction = ""] = cleaned.split(".");
   if (fraction.length > decimals) throw new Error("Too many decimal places");
   const padded = fraction.padEnd(decimals, "0");
-  return (BigInt(whole) * 10n ** BigInt(decimals) + BigInt(padded || "0")).toString();
+  const units = BigInt(whole) * 10n ** BigInt(decimals) + BigInt(padded || "0");
+  if (units <= 0n) throw new Error("Enter a positive amount");
+  return units.toString();
 }
 
 export function isNativeToken(token: TokenInfo) {
@@ -133,12 +135,16 @@ export async function signIntent(args: {
   signer: `0x${string}`;
   signMessageAsync: (args: { message: string }) => Promise<`0x${string}`>;
   session?: PocketSession | null;
+  depositMemo?: string;
+  amount?: string;
 }) {
   const generated = (await apiPost(
     "/api/intent/generate",
     {
       signerId: args.signer,
       depositAddress: args.depositAddress,
+      ...(args.depositMemo ? { depositMemo: args.depositMemo } : {}),
+      ...(args.amount && /^\d+$/.test(args.amount) ? { amount: args.amount } : {}),
     },
     args.session,
   )) as { intent?: { standard?: string; payload?: unknown } };
@@ -170,6 +176,25 @@ export async function pollStatus(depositAddress: string, depositMemo?: string) {
     await new Promise((resolve) => setTimeout(resolve, 4000));
   }
   return latest;
+}
+
+function asBaseUnits(raw: string | undefined) {
+  return raw && /^\d+$/.test(raw) ? BigInt(raw) : null;
+}
+
+export function quoteAmountIn(quote: QuoteEnvelope | null, exactOutput = false) {
+  const inner = quote?.quote as { amountIn?: string; maxAmountIn?: string } | undefined;
+  const amountIn = asBaseUnits(inner?.amountIn);
+  const maxAmountIn = asBaseUnits(inner?.maxAmountIn);
+  if (exactOutput) {
+    if (amountIn != null && maxAmountIn != null) return amountIn > maxAmountIn ? amountIn : maxAmountIn;
+    return maxAmountIn ?? amountIn;
+  }
+  return amountIn ?? maxAmountIn;
+}
+
+export function insufficientBalance(symbol: string, required: bigint, held: bigint, decimals: number) {
+  return `Insufficient ${symbol}: quote requires ${formatUnits(required.toString(), decimals)} ${symbol}, pocket holds ${formatUnits(held.toString(), decimals)} ${symbol}`;
 }
 
 export function quoteOf(payload: unknown): QuoteEnvelope | null {

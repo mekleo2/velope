@@ -42,6 +42,12 @@ export function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+export function vaultDownloadName(address?: string | null) {
+  const hex = (address ?? "").replace(/^0x/i, "").slice(0, 4).toLowerCase() || "key";
+  const day = new Date().toISOString().slice(0, 10);
+  return `velope-${hex}-${day}.vpvault`;
+}
+
 export async function offerVaultFile(payload: unknown, filename = "velope.vpvault") {
   const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
   const file = new File([blob], filename, { type: "application/json" });

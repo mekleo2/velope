@@ -59,14 +59,14 @@ function ProofColumn({ proof, title }: { proof: ChainProof; title: string }) {
     <div className="rounded-xl border border-line bg-bg p-3 text-sm">
       <h3 className="text-muted">{title}</h3>
       <p className="mt-2 break-all font-mono text-xs">{proof.txHash}</p>
-      <p className="mt-2">Public sender {proof.publicSender}</p>
+      <p className="mt-2 min-w-0 break-all font-mono text-xs">Public sender {proof.publicSender}</p>
       {match === null ? (
         <p className="text-muted">Connected wallet: Not connected (Judge Mode)</p>
       ) : (
         <p className={match ? "text-danger" : "text-ok"}>Matches connected wallet: {match ? "Yes" : "No"}</p>
       )}
-      <p>Recipient {proof.recipient ?? "not decoded"}</p>
-      {proof.settlementContract ? <p className="break-all">Settlement contract {proof.settlementContract}</p> : null}
+      <p className="min-w-0 break-all">Recipient {proof.recipient ?? "not decoded"}</p>
+      {proof.settlementContract ? <p className="min-w-0 break-all">Settlement contract {proof.settlementContract}</p> : null}
       <p className="discreet">{amountLabel(proof)}</p>
       <p>{blockLabel(proof.blockNumber)}</p>
       <p>{proof.timestamp ? new Date(proof.timestamp).toLocaleString() : "Timestamp unavailable"}</p>
@@ -156,7 +156,7 @@ export function ProofCard({
       {loading ? <Notice>Checking BSC RPC...</Notice> : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {pocket ? (
-        <div className={`grid gap-3 ${direct ? "md:grid-cols-2" : ""}`}>
+        <div className="grid min-w-0 gap-3">
           <ProofColumn proof={pocket} title="Pocket payout" />
           {direct ? <ProofColumn proof={direct} title="Direct transfer" /> : null}
         </div>

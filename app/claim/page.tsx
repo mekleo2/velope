@@ -25,6 +25,8 @@ function claimError(reason: unknown) {
   return raw.replace("in the connected wallet", "in this cash link");
 }
 
+const EMPTY_COPY = "Already claimed, empty, or still settling on BSC — if this link was just created, wait ~20 seconds and tap Check balance.";
+
 export default function ClaimPage() {
   const [key, setKey] = useState("");
   const [balance, setBalance] = useState<string | null>(null);
@@ -37,7 +39,22 @@ export default function ClaimPage() {
 
   useEffect(() => {
     const hash = window.location.hash.replace(/^#/, "");
-    if (/^0x[0-9a-fA-F]{64}$/.test(hash)) setKey(hash);
+    if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) return;
+    setKey(hash);
+    void (async () => {
+      setBusy(true);
+      setError("");
+      try {
+        const account = privateKeyToAccount(hash as `0x${string}`);
+        setHolder(account.address);
+        const result = (await apiPost("/api/exposure", { address: account.address })) as { balanceWei: string };
+        setBalance(result.balanceWei);
+      } catch (reason) {
+        setError(messageFrom(reason));
+      } finally {
+        setBusy(false);
+      }
+    })();
   }, []);
 
   async function check(current = key) {
@@ -65,6 +82,10 @@ export default function ClaimPage() {
       setError("This claim link has no key in the fragment.");
       return;
     }
+    if (!destination) {
+      setError("Enter a BSC address to sweep into.");
+      return;
+    }
     if (!isAddress(destination)) {
       setError("Enter a valid BSC destination address.");
       return;
@@ -78,7 +99,7 @@ export default function ClaimPage() {
       const balance = await client.getBalance({ address: account.address });
       setBalance(balance.toString());
       if (balance === 0n) {
-        setNote("Already claimed or empty.");
+        setNote(EMPTY_COPY);
         return;
       }
       const rawGasPrice = await client.getGasPrice();
@@ -123,12 +144,12 @@ export default function ClaimPage() {
         </Primary>
         {holder ? <p className="break-all font-mono text-xs">{holder}</p> : null}
         {balance !== null ? (
-          <p className="discreet text-sm">{empty ? "Already claimed or empty." : `${formatDisplay(balance, 18)} BNB`}</p>
+          <p className="discreet text-sm">{empty ? EMPTY_COPY : `${formatDisplay(balance, 18)} BNB`}</p>
         ) : null}
         {!empty ? (
           <>
             <Field label="Your BSC address">
-              <input className={inputClass} value={to} onChange={(event) => setTo(event.target.value)} placeholder="0x…" />
+              <input id="claim-destination" name="destination" className={inputClass} value={to} onChange={(event) => setTo(event.target.value)} placeholder="0x…" />
             </Field>
             <Primary disabled={busy || balance === null} onClick={sweep}>
               Sweep

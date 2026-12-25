@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { notFound } from "next/navigation";
 import { useAccount } from "wagmi";
 import { Card, Notice, Primary, Shell } from "@/components/kit";
 import { useActivePocket } from "@/components/pocket-mode";
@@ -24,6 +25,7 @@ function redact(value: unknown): unknown {
 const enabled = process.env.NEXT_PUBLIC_ENABLE_DEBUG === "true";
 
 export default function DebugPage() {
+  if (process.env.NODE_ENV === "production") notFound();
   const pocket = useActivePocket();
   const { address: wallet } = useAccount();
   const address = pocket.address;

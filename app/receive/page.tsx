@@ -367,7 +367,7 @@ export default function ReceivePage() {
                       A fresh one-time quote keeps repeated top-ups off the shared receive address. Refunds go back to this wallet if the deposit fails. The BSC transfer stays public.
                     </p>
                     <Field label="BSC token">
-                      <select className={inputClass} value={assetId} onChange={(event) => setAssetId(event.target.value)}>
+                      <select id="shield-asset" name="asset" className={inputClass} value={assetId} onChange={(event) => setAssetId(event.target.value)}>
                         <option value="">Choose</option>
                         {bsc.map((token) => (
                           <option key={token.assetId} value={token.assetId}>{token.symbol}</option>
@@ -375,7 +375,7 @@ export default function ReceivePage() {
                       </select>
                     </Field>
                     <Field label="Pocket asset to receive">
-                      <select className={inputClass} value={destId} onChange={(event) => setDestId(event.target.value)}>
+                      <select id="shield-destination" name="destination" className={inputClass} value={destId} onChange={(event) => setDestId(event.target.value)}>
                         <option value="">Choose</option>
                         {destinations.map((token) => (
                           <option key={token.assetId} value={token.assetId}>{token.symbol} · {token.blockchain}</option>
@@ -383,7 +383,7 @@ export default function ReceivePage() {
                       </select>
                     </Field>
                     <Field label="Amount">
-                      <input className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+                      <input id="receive-amount" name="amount" className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
                     </Field>
                     <Primary disabled={!address || busy} onClick={shield}>Shield into the pocket</Primary>
                     <Notice>If the bridge minimum is higher, the error is shown here instead of a failed silent send.</Notice>

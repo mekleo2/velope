@@ -20,7 +20,7 @@ const NAV = [
 
 const TITLES: Record<string, [string, string]> = {
   "/receive": ["Receive", "Deposit address and top up"],
-  "/pay": ["Pay out", "Send from the pocket"],
+  "/pay": ["Pay", "Send from the pocket"],
   "/swap": ["Swap", "Rebalance with no BSC gas"],
   "/activity": ["Activity", "Receipts, contacts, and backup"],
   "/verify": ["Proof & Verify", "Receipts and live BSC checks"],

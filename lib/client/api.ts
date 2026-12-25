@@ -61,7 +61,11 @@ export async function ensureSession(address: string) {
 export function messageFrom(error: unknown) {
   if (error instanceof ApiError) {
     const upstream = (error.body as { upstream?: { message?: string } } | null)?.upstream?.message;
-    return upstream || error.message;
+    const raw = upstream || error.message;
+    if (/rabbitmq|amqp|exchange|routing key|broker/i.test(raw)) {
+      return "Limit order service timed out — check your amount/price and try again.";
+    }
+    return raw;
   }
   return error instanceof Error ? error.message : "Something went wrong";
 }

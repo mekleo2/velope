@@ -71,10 +71,17 @@ export function bearerFrom(request: Request) {
   return match?.[1]?.trim() || null;
 }
 
+function publicMessage(message: string) {
+  if (/rabbitmq|amqp|exchange|routing key|broker|timed out|timeout|ECONNRESET|socket hang up/i.test(message)) {
+    return "The settlement service timed out. Check the amount and try again.";
+  }
+  return message;
+}
+
 export function jsonError(error: unknown) {
   if (error instanceof OneClickError) {
     return Response.json(
-      { message: error.message, upstream: error.body },
+      { message: publicMessage(error.message) },
       { status: error.status },
     );
   }

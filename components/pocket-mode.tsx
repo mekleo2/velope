@@ -6,7 +6,7 @@ import { Card, Field, Notice, Primary } from "@/components/ui";
 import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
 import { VaultFilePicker, BackupConfirmButton, type VaultBackup } from "@/components/vault-file";
 import { useDiscreet } from "@/components/discreet";
-import { offerVaultFile } from "@/lib/client/pdf";
+import { offerVaultFile, vaultDownloadName } from "@/lib/client/pdf";
 import { passphraseAccepted } from "@/lib/client/passphrase";
 import { apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { signAuthPayload } from "@/lib/client/erc191";
@@ -278,7 +278,7 @@ export function PocketControls() {
                     setDownloaded(true);
                     void run(async () => {
                       const file = await exportLocalVault();
-                      await offerVaultFile(file);
+                      await offerVaultFile(file, vaultDownloadName(pocket.address ?? pocket.local.address));
                     });
                   }}
                 >
@@ -596,7 +596,7 @@ export function LocalBackupPanel() {
           setDownloaded(true);
           void run(async () => {
             const file = await exportLocalVault();
-            await offerVaultFile(file);
+            await offerVaultFile(file, vaultDownloadName(pocket.address ?? pocket.local.address));
           });
         }}
       >

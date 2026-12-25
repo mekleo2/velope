@@ -23,6 +23,8 @@ export type SentPayment = {
   amount: string;
   token: string;
   recipient: string;
+  phase?: "sent" | "funding" | "ready" | "failed";
+  detail?: string;
 };
 
 function shortRecipient(address: string) {
@@ -56,6 +58,8 @@ export function QuotePreview({
   receiptHref = "/activity",
   onDone,
   error,
+  batch,
+  signDisabled = false,
 }: {
   fromSymbol: string;
   toSymbol: string;
@@ -72,6 +76,8 @@ export function QuotePreview({
   receiptHref?: string;
   onDone?: () => void;
   error?: string;
+  batch?: { count: number; total: string; lines: string[]; fees: string } | null;
+  signDisabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const signing = phase === "signing";
@@ -83,14 +89,16 @@ export function QuotePreview({
     const recipient = sent?.recipient ? shortRecipient(sent.recipient) : "";
     const summary = [amount, token].filter(Boolean).join(" ");
     const line = summary && recipient ? `${summary} -> ${recipient}` : summary || recipient;
+    const heading = sent?.phase === "funding" ? "Funding on BSC..." : sent?.phase === "ready" ? "Ready to claim" : sent?.phase === "failed" ? "Funding failed" : "Payment sent";
     return (
       <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" onClick={() => onDone?.()}>
-        <div className="w-full max-w-lg rounded-xl border border-white/10 bg-[#141619] p-5 text-center" role="dialog" aria-modal="true" aria-label="Payment sent" onClick={(event) => event.stopPropagation()}>
-          <div className="mx-auto flex h-14 w-14 items-center justify-center text-ok">
+        <div className="w-full max-w-lg rounded-xl border border-white/10 bg-[#141619] p-5 text-center" role="dialog" aria-modal="true" aria-label={heading} onClick={(event) => event.stopPropagation()}>
+          <div className={`mx-auto flex h-14 w-14 items-center justify-center ${sent?.phase === "failed" ? "text-danger" : "text-ok"}`}>
             <Check />
           </div>
-          <h2 className="mt-2 text-xl font-medium">Payment sent</h2>
+          <h2 className="mt-2 text-xl font-medium">{heading}</h2>
           {line ? <p className="discreet mt-2 font-mono text-sm tabular-nums">{line}</p> : null}
+          {sent?.detail ? <p className="mt-2 text-sm text-secondary">{sent.detail}</p> : null}
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Link href={receiptHref} className="inline-flex h-11 items-center rounded-lg border border-white/10 px-4 text-sm hover:bg-[#22262C]" onClick={() => onDone?.()}>
               View receipt
@@ -125,15 +133,25 @@ export function QuotePreview({
               <dd className="discreet text-right font-mono tabular-nums">{minimum} {toSymbol}</dd>
             </div>
           ) : null}
-          <div className="flex justify-between gap-3">
+          <div className="flex items-start justify-between gap-3">
             <dt className="text-secondary">Fees</dt>
-            <dd className="text-right">{feeSummary(quote)}</dd>
+            <dd className="min-w-0 text-right break-words">{feeSummary(quote, { fromSymbol, toSymbol, fromDecimals, toDecimals })}</dd>
           </div>
           <div className="flex justify-between gap-3">
             <dt className="text-secondary">Refunds</dt>
             <dd className="text-right">Return to pocket</dd>
           </div>
         </dl>
+        {batch ? (
+          <div className="mt-3 grid gap-2 text-sm">
+            <p>{batch.count} recipient{batch.count === 1 ? "" : "s"} · total spend {batch.total}</p>
+            <ul className="grid gap-1 font-mono text-xs">
+              {batch.lines.map((line) => <li key={line} className="break-all">{line}</li>)}
+            </ul>
+            <p className="break-words text-secondary">{batch.fees}</p>
+            <p className="text-secondary">Signing executes each recipient sequentially and stops cleanly if any row fails.</p>
+          </div>
+        ) : null}
         {hygiene ? <p className={`mt-2 text-sm ${hygiene.level === "warn" ? "text-accent" : "text-ok"}`}>{hygiene.text}</p> : null}
         {signing ? <p className="mt-3 text-sm text-muted">Waiting for the signature. This window stays open.</p> : null}
         {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
@@ -154,7 +172,7 @@ export function QuotePreview({
               <button type="button" className="h-11 rounded-lg border border-white/10 bg-[#1B1E23] px-4 text-sm hover:bg-[#22262C]" onClick={onCancel}>
                 Cancel
               </button>
-              <Primary disabled={busy} onClick={onConfirm}>
+              <Primary disabled={busy || signDisabled} onClick={onConfirm}>
                 Sign
               </Primary>
             </div>

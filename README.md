@@ -10,7 +10,7 @@ No wallet and no funds required.
 
 1. Open `/verify`.
 2. **Inspect live mainnet proof.** Paste any public BSC payout hash. The card reads the transaction from BSC RPC and shows the public sender. A pocket payout should not list the user's main wallet as that sender. If no wallet is connected, the card stays in Judge Mode.
-3. **Check a payment receipt.** Paste a receipt JSON exported from Activity, or drop a settled receipt into `lib/client/sampleReceipt.ts` as `MAINNET_SAMPLE_RECEIPT` and use **Load sample receipt**. The page separates two checks:
+3. **Check a payment receipt.** Paste a receipt JSON exported from Activity, or use **Load sample receipt**. A settled 2 USDT BSC payout is bundled in `lib/client/sampleReceipt.ts`. The page separates two checks:
    - The 1Click quote signature covers assets, amounts, recipient, refund address, and deadline.
    - The live BSC lookup confirms the payout transaction.
 4. **Check what BscScan sees.** Look up any BSC address. That view is the public balance and nonce only. It is not the pocket balance.
@@ -22,9 +22,9 @@ A live top-up or payout needs a pocket, a passphrase, and a small BSC deposit. T
 - Pocket key: generated in the browser, held in memory, cleared on lock, after 15 minutes idle, and on `pagehide`.
 - `.vpvault` v3: PBKDF2-SHA-256, 600,000 iterations, AES-256-GCM. The authentication data binds format, version, kind, KDF, iterations, salt, and IV. v1 and v2 files still import. The file is the copy that survives a cleared browser.
 - IndexedDB stores the encrypted pocket, not a plaintext key. iOS Safari can evict IndexedDB after about 7 days of inactivity. The `.vpvault` file does not depend on that.
-- Encrypted Sync QR: one static `vpsync1:` frame for a normal history. HKDF-SHA-256 (`velope:sync-qr:v1` + pocket address), deflate-raw, AES-256-GCM with address-bound additional data. The payload has no private key and no raw 1Click receipt. Full receipts stay on the device that created them and inside `.vpvault`.
-- Cash links are native BNB only. The ephemeral key is in the URL fragment (`/claim#…`), which the browser does not send to the server. The claim page sweeps BNB and leaves gas. It cannot sweep BEP-20.
-- A fresh operating wallet key, if you fund one from Send, stays in memory for that address only and is shown once after confirmation. Velope does not write it to `sessionStorage` or turn it into a claim link.
+- Encrypted Sync QR moves compact history between unlocked devices. See [How Encrypted Sync QR Works & Data Capacity](#how-encrypted-sync-qr-works--data-capacity). Full receipts stay on the device that created them and inside `.vpvault`.
+- Cash links are native BNB only. The ephemeral key is in the URL fragment (`/claim#…`), which the browser does not send to the server. The claim page sweeps BNB and leaves gas. It cannot sweep BEP-20. A link is ready to share only after funding settles. A zero balance before that is not treated as claimed.
+- A fresh operating wallet key is shown in memory as soon as you generate it, and again after the payout confirms. It is not written to `sessionStorage` or `localStorage`, and it is not a claim link.
 - Signing is ERC-191 `personal_sign`. The recovery byte is normalized before `POST /v0/auth/authenticate` and `POST /v0/submit-intent`. Quote responses are checked against 1Click's ed25519 quote key before a deposit address is shown.
 
 ## Honest threat model
@@ -66,7 +66,7 @@ Production environment:
 | `NEAR_INTENTS_API_KEY` | Yes | Server-only 1Click partner key. |
 | `BSC_PROOF_RPC_URL` | Yes for proof | NodeReal, Ankr, or another non-dataseed BSC endpoint. |
 | `BSCSCAN_API_KEY` | No | Fallback proof reader via Etherscan v2, chain id 56. |
-| `NEXT_PUBLIC_ENABLE_DEBUG` | Keep `false` | Opens `/debug` and `/api/quote/probe` only when `true`. |
+| `NEXT_PUBLIC_ENABLE_DEBUG` | Keep `false` | Opens `/debug` and `/api/quote/probe` only when `true` and `NODE_ENV` is not `production`. Production always returns 404. |
 | `MCP_AUTH_TOKEN` | No | Bearer token for `/api/mcp`. If unset, the route returns 503. |
 
 `npm run build` typechecks, then builds.
@@ -74,3 +74,12 @@ Production environment:
 ## What it does not do
 
 No zero-knowledge claim. No promise that the public chain or the 1Click operator is blind. No DCA scheduler. No batch above 10 signatures. No invite-only account-history API. Limit orders use 1Click `LIMIT` and appear only when that partner key is allowed to call `/v0/orders`.
+
+## How Encrypted Sync QR Works & Data Capacity
+
+Sync QR is a zero-server copy of compact pocket state. Nothing is uploaded, and the code is useless on a device that does not already hold this pocket key.
+
+- **Keying.** HKDF-SHA-256 with `salt: "velope:sync-qr:v1"` and `info: <pocketAddress>`, then `deflate-raw`, then AES-256-GCM. The additional data is bound to the address and the payload is prefixed `vpsync1:`. The frame never includes the private key or the passphrase.
+- **What moves.** Balances are not copied; they are read from the protocol when the pocket unlocks. Sync QR carries compact transaction summaries, memos, contacts, and backup state. Full raw 1Click receipt JSON stays on the originating device and in the v3 `.vpvault`. Applying a code is a non-destructive two-way merge: local receipts that are not in the code are kept.
+- **Capacity.** QR error correction is level L. One frame holds about 1,050 characters (around QR Version 23). A typical pocket — about 10–20 transactions plus contacts — fits in one static frame. Larger histories fall back to multiple frames, plus **Copy sync code**, plus merging a `.vpvault` file.
+

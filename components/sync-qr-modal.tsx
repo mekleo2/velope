@@ -8,6 +8,8 @@ import { createSyncPayload, peekLocalAddress, peekLocalKey } from "@/lib/client/
 import { encodeSyncQr } from "@/lib/client/syncQr";
 
 export function SyncQrModal({ onClose }: { onClose: () => void }) {
+  const [txCount, setTxCount] = useState(0);
+  const [contactCount, setContactCount] = useState(0);
   const [parts, setParts] = useState<string[]>([]);
   const [images, setImages] = useState<string[]>([]);
   const [index, setIndex] = useState(0);
@@ -39,7 +41,10 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
       try {
         const key = peekLocalKey();
         if (!key) throw new Error("Unlock the private pocket first.");
-        const frames = await encodeSyncQr(createSyncPayload(), key);
+        const payload = createSyncPayload();
+        setTxCount(payload.transactions.length);
+        setContactCount(payload.contacts.length);
+        const frames = await encodeSyncQr(payload, key);
         const QR = await import("qrcode");
         const urls = await Promise.all(
           frames.map((value) =>
@@ -91,6 +96,12 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
           Show this to the other device. Both must have this pocket unlocked. The code carries history, memos, contacts, and backup status — never the key or passphrase. Nothing is uploaded.
         </p>
         {short ? <p className="font-mono text-xs text-muted">Pocket {short}</p> : null}
+        {parts.length ? (
+          <p className="text-xs text-muted">
+            {txCount} {txCount === 1 ? "transaction" : "transactions"} · {contactCount} {contactCount === 1 ? "contact" : "contacts"} · {parts.length} {parts.length === 1 ? "QR frame" : "QR frames"}
+          </p>
+        ) : null}
+        {txCount > 0 ? <p className="text-xs text-muted">Compact records only — full receipts stay in .vpvault.</p> : null}
         <div className="flex min-h-56 items-center justify-center rounded-xl bg-white p-3">
           {images[index] ? (
             <img src={images[index]} alt={`Encrypted sync QR, part ${index + 1} of ${images.length}`} className="h-auto w-full max-w-[340px]" draggable={false} />

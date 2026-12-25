@@ -9,7 +9,7 @@ import { PocketBalances } from "@/components/balances";
 import { Field, Notice, PercentInput, Primary, Segmented, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { findSwapToken } from "@/lib/client/invoice";
-import { formatDisplay, formatPretty, formatUnits, parseBalances, parseTokens, parseUnits, pollStatus, quoteOf, requestBalanceRefresh, signIntent, spendableBalances, BALANCE_REFRESH, type PocketBalance } from "@/lib/client/pocket";
+import { formatDisplay, formatPretty, formatUnits, insufficientBalance, parseBalances, parseTokens, parseUnits, pollStatus, quoteAmountIn, quoteOf, requestBalanceRefresh, signIntent, spendableBalances, BALANCE_REFRESH, type PocketBalance } from "@/lib/client/pocket";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
 import { saveActiveRecord } from "@/lib/client/localPocket";
 
@@ -112,6 +112,10 @@ export default function SwapPage() {
       if (!session) throw new Error("Unlock the pocket first.");
       const spend = tranches.length ? tranches[trancheIndex] ?? "" : amount;
       spendRef.current = spend;
+      const units = parseUnits(spend, from.decimals);
+      if (BigInt(units) > BigInt(from.raw)) {
+        throw new Error(insufficientBalance(from.symbol, BigInt(units), BigInt(from.raw), from.decimals));
+      }
       const quoted = await apiPost("/api/quote", {
         kind: "swap",
         account: address.toLowerCase(),
@@ -123,6 +127,10 @@ export default function SwapPage() {
       const envelope = quoteOf(quoted);
       const depositAddress = envelope?.quote?.depositAddress;
       if (!depositAddress) throw new Error("Verified quote did not include a deposit address.");
+      const required = quoteAmountIn(envelope, false);
+      if (required != null && required > BigInt(from.raw)) {
+        throw new Error(insufficientBalance(from.symbol, required, BigInt(from.raw), from.decimals));
+      }
       setPending(envelope);
     } catch (reason) {
       setError(messageFrom(reason));
@@ -138,7 +146,19 @@ export default function SwapPage() {
     setBusy(true);
     setError("");
     try {
-      await signIntent({ depositAddress: pending.quote.depositAddress, signer: address, signMessageAsync });
+      const session = await ensureSession(address.toLowerCase());
+      if (!session) throw new Error("Unlock the pocket first.");
+      const required = quoteAmountIn(pending, false);
+      if (required != null && required > BigInt(source.raw)) {
+        throw new Error(insufficientBalance(source.symbol, required, BigInt(source.raw), source.decimals));
+      }
+      await signIntent({
+        depositAddress: pending.quote.depositAddress,
+        signer: address,
+        signMessageAsync,
+        session,
+        depositMemo: pending.quote.depositMemo,
+      });
       const status = await pollStatus(pending.quote.depositAddress, pending.quote.depositMemo);
       await saveActiveRecord(signerMode, address.toLowerCase(), {
           id: crypto.randomUUID(),
@@ -203,7 +223,7 @@ export default function SwapPage() {
                     );
                   })}
                 </div>
-                <select className={`${inputClass} mt-3`} value={fromId} onChange={(event) => setFromId(event.target.value)}>
+                <select id="swap-from" name="from" className={`${inputClass} mt-3`} value={fromId} onChange={(event) => setFromId(event.target.value)}>
                   <option value="">Choose</option>
                   {balances.map((row) => (
                     <option key={row.assetId} value={row.assetId}>
@@ -231,7 +251,7 @@ export default function SwapPage() {
               </div>
               <Field label="Amount">
                 <div className="flex gap-2">
-                  <input className={`${inputClass} discreet`} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+                  <input id="swap-amount" name="amount" className={`${inputClass} discreet`} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
                   <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={() => {
                     const source = balances.find((row) => row.assetId === fromId);
                     if (source) setAmount(formatUnits(source.raw, source.decimals));

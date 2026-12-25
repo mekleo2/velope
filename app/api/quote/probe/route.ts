@@ -59,7 +59,7 @@ function summarize(probe: string, status: number, body: unknown) {
 }
 
 export async function POST(request: Request) {
-  if (process.env.NEXT_PUBLIC_ENABLE_DEBUG !== "true") {
+  if (process.env.NODE_ENV === "production" || process.env.NEXT_PUBLIC_ENABLE_DEBUG !== "true") {
     return Response.json({ message: "Not found." }, { status: 404 });
   }
   try {

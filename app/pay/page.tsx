@@ -19,11 +19,14 @@ import { bscToken, networkLabel } from "@/lib/client/invoice";
 import { formatWalletError } from "@/lib/client/wallet-error";
 import {
   formatDisplay,
+  formatPretty,
   formatUnits,
+  insufficientBalance,
   isNativeToken,
   parseBalances,
   parseTokens,
   pollStatus,
+  quoteAmountIn,
   quoteOf,
   requestBalanceRefresh,
   signIntent,
@@ -35,7 +38,7 @@ import { listLocalActivity, listLocalContacts, pauseAutoLock, resumeAutoLock, sa
 import { readUnlockSignature } from "@/lib/client/session";
 import { QuotePreview, type ReviewPhase, type SentPayment } from "@/components/quote-preview";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
-import { bnbAmountForUsd, bnbToken, decodeFragment, exactBaseUnits, hygieneCheck, parseCsv, PAYOUT_CHAINS, tokensForChain, type InvoicePayload } from "@/lib/client/suite";
+import { batchFeeLine, bnbAmountForUsd, bnbToken, decodeFragment, exactBaseUnits, hygieneCheck, parseCsv, payoutIssues, PAYOUT_CHAINS, tokensForChain, type InvoicePayload } from "@/lib/client/suite";
 import { listActivity, listContacts } from "@/lib/client/vault";
 import type { ContactRecord, QuoteEnvelope, TokenInfo } from "@/lib/types";
 
@@ -203,7 +206,7 @@ function InvoiceScreen({ invoice }: { invoice: InvoicePayload }) {
         ) : null}
         {!invoice.amount ? (
           <Field label="Amount">
-            <input className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+            <input id="invoice-amount" name="amount" className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
           </Field>
         ) : null}
         <div className="flex justify-center">
@@ -255,12 +258,18 @@ function PayoutScreen() {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [balancesReady, setBalancesReady] = useState(false);
   const [freshCredentials, setFreshCredentials] = useState<EphemeralKey | null>(null);
+  const [freshPreview, setFreshPreview] = useState<EphemeralKey | null>(null);
+  const [freshKeyShown, setFreshKeyShown] = useState(false);
+  const [reviewKind, setReviewKind] = useState<"send" | "batch" | "cash">("send");
+  const [shortfall, setShortfall] = useState("");
   const appliedRequest = useRef("");
   const pendingSearch = useRef<string | null>(null);
   const ephemeral = useRef<EphemeralKey | null>(null);
 
   function clearEphemeral() {
     ephemeral.current = null;
+    setFreshPreview(null);
+    setFreshKeyShown(false);
   }
 
   function heldKey(address: string, mode: EphemeralKey["mode"]) {
@@ -364,7 +373,7 @@ function PayoutScreen() {
       const amount = params.get("amount")?.trim() ?? "";
       const warn = params.get("warn")?.trim() ?? "";
       const note = params.get("note")?.trim().slice(0, 120) ?? "";
-      if (amount && (!/^\d+(\.\d+)?$/.test(amount) || !(Number(amount) > 0))) return;
+      if (amount && (!/^\d+(\.\d+)?$/.test(amount.replace(/^\./, "0.")) || !(Number(amount) > 0))) return;
       if (tokenName && !tokens.length) {
         pendingSearch.current = explicit ?? `?${query}`;
         return;
@@ -419,10 +428,13 @@ function PayoutScreen() {
 
   function fundFresh() {
     const privateKey = generatePrivateKey();
-    const address = privateKeyToAccount(privateKey).address;
-    ephemeral.current = { address, privateKey, mode: "fresh-wallet" };
+    const next = privateKeyToAccount(privateKey).address;
+    const credentials = { address: next, privateKey, mode: "fresh-wallet" as const };
+    ephemeral.current = credentials;
     setFreshCredentials(null);
-    setRows([{ address, amount: "", memo: "Fresh operating wallet", state: "" }]);
+    setFreshPreview(credentials);
+    setFreshKeyShown(false);
+    setRows([{ address: next, amount: "", memo: "Fresh operating wallet", state: "" }]);
     setGasUsd(3);
     setChain("bsc");
   }
@@ -442,6 +454,25 @@ function PayoutScreen() {
     return quoteOf(quoted);
   }
 
+  function quotedShortfall(quoted: Job[]) {
+    const totals = new Map<string, bigint>();
+    for (const job of quoted) {
+      const need = quoteAmountIn(job.envelope ?? null, job.swapType === "EXACT_OUTPUT");
+      if (need == null) throw new Error("Verified quote did not include an input amount.");
+      totals.set(job.origin, (totals.get(job.origin) ?? 0n) + need);
+    }
+    const lines: string[] = [];
+    for (const [assetId, required] of totals) {
+      const held = balances.find((row) => row.assetId === assetId);
+      const token = tokens.find((item) => item.assetId === assetId);
+      const raw = held && /^\d+$/.test(held.raw) ? BigInt(held.raw) : 0n;
+      if (required > raw) {
+        lines.push(insufficientBalance(held?.symbol || token?.symbol || "asset", required, raw, held?.decimals ?? token?.decimals ?? 18));
+      }
+    }
+    return lines.join("\n");
+  }
+
   async function prepare(nextJobs: Job[]) {
     if (!address) return;
     if (nextJobs.length > 10) throw new Error("The payout queue is capped at 10 signatures.");
@@ -453,6 +484,9 @@ function PayoutScreen() {
     const quoted: Job[] = [];
     for (const job of nextJobs) quoted.push({ ...job, envelope: await quoteJob(job, account) });
     if (quoted.some((job) => !job.envelope?.quote?.depositAddress)) throw new Error("Verified quote did not include a deposit address.");
+    const gap = quotedShortfall(quoted);
+    setShortfall(gap);
+    if (gap) setError(gap);
     const sample = nextJobs[0];
     setHygiene(sample ? hygieneCheck(history, rows[0]?.amount || cashAmount, sample.fromSymbol) : null);
     setReviewPhase("review");
@@ -468,7 +502,12 @@ function PayoutScreen() {
     }
     setBusy(true);
     setError("");
+    setShortfall("");
     try {
+      if (payTab === "batch" || payTab === "send") {
+        const issues = payoutIssues(rows, chain);
+        if (issues.length) throw new Error(issues.join("\n"));
+      }
       const built: Job[] = rows.map((row, index) => ({
         payoutTo: row.address,
         amount: exactBaseUnits(row.amount, exact ? dest.decimals : from.decimals),
@@ -502,6 +541,11 @@ function PayoutScreen() {
           });
         }
       }
+      if (!exact && from) {
+        const typed = built.reduce((sum, job) => (job.swapType === "EXACT_INPUT" && job.origin === from.assetId ? sum + BigInt(job.amount) : sum), 0n);
+        if (typed > BigInt(from.raw)) throw new Error(insufficientBalance(from.symbol, typed, BigInt(from.raw), from.decimals));
+      }
+      setReviewKind(payTab === "batch" ? "batch" : "send");
       await prepare(built);
     } catch (reason) {
       setError(messageFrom(reason));
@@ -519,11 +563,15 @@ function PayoutScreen() {
     }
     setBusy(true);
     setError("");
+    setShortfall("");
     try {
       const privateKey = generatePrivateKey();
       const payoutTo = privateKeyToAccount(privateKey).address;
       ephemeral.current = { address: payoutTo, privateKey, mode: "cash-link" };
       setFreshCredentials(null);
+      setFreshPreview(null);
+      setFreshKeyShown(false);
+      setReviewKind("cash");
       await prepare([
         {
           payoutTo,
@@ -591,31 +639,46 @@ function PayoutScreen() {
 
   async function confirm() {
     if (!address || !jobs) return;
+    if (shortfall) {
+      setError(shortfall);
+      return;
+    }
     const visible = jobs.filter((job) => job.row >= 0);
     const primary = visible[0] ?? jobs[0];
     const typed = primary?.memo === "Private cash link"
-      ? cashAmount.trim()
-      : (primary && primary.row >= 0 ? rows[primary.row]?.amount.trim() : "") || "";
+      ? cashAmount.trim().replace(/^\./, "0.")
+      : (primary && primary.row >= 0 ? rows[primary.row]?.amount.trim().replace(/^\./, "0.") : "") || "";
     const token = primary ? (primary.swapType === "EXACT_OUTPUT" ? primary.toSymbol : primary.fromSymbol) : "";
-    const summary: SentPayment = { amount: typed, token, recipient: primary?.payoutTo ?? "" };
+    const summary: SentPayment = { amount: typed, token, recipient: visible.length > 1 ? `${visible.length} recipients` : primary?.payoutTo ?? "" };
     setReviewPhase("signing");
     setBusy(true);
     setError("");
     if (mode === "local") pauseAutoLock();
     try {
       const account = address.toLowerCase();
+      const session = await ensureSession(account);
+      if (!session) throw new Error("Unlock the pocket first.");
       let fundedLink = "";
       let revealed: EphemeralKey | null = null;
+      let sentPhase: SentPayment["phase"] = "sent";
+      let detail = "";
       for (const job of jobs) {
         const depositAddress = job.envelope?.quote?.depositAddress;
         if (!depositAddress) throw new Error("Verified quote did not include a deposit address.");
         if (job.row >= 0) update(job.row, { state: "Waiting for signature" });
-        await signIntent({ depositAddress, signer: address, signMessageAsync });
+        await signIntent({
+          depositAddress,
+          signer: address,
+          signMessageAsync,
+          session,
+          depositMemo: job.envelope?.quote?.depositMemo,
+        });
         const status = await pollStatus(depositAddress, job.envelope?.quote?.depositMemo);
         const payload = status?.statusPayload as { status?: string; swapDetails?: { destinationChainTxHashes?: Array<{ hash?: string }> } };
         const txHash = payload?.swapDetails?.destinationChainTxHashes?.find((item) => item.hash?.startsWith("0x"))?.hash;
         const cash = Boolean(job.privateKey) && heldKey(job.payoutTo, "cash-link") === job.privateKey;
         const fresh = Boolean(job.privateKey) && heldKey(job.payoutTo, "fresh-wallet") === job.privateKey;
+        const name = (payload?.status ?? "").toUpperCase();
         const record = {
           id: crypto.randomUUID(),
           kind: cash ? ("cash" as const) : ("payout" as const),
@@ -633,11 +696,26 @@ function PayoutScreen() {
           privateKey: cash ? job.privateKey : undefined,
         };
         await saveActiveRecord(mode, account, record);
-        if (cash && job.privateKey) fundedLink = `${window.location.origin}/claim#${job.privateKey}`;
+        if (cash) {
+          if (name === "SUCCESS" && job.privateKey) {
+            fundedLink = `${window.location.origin}/claim#${job.privateKey}`;
+            sentPhase = "ready";
+            detail = "Settled on BSC. The claim link is ready.";
+          } else if (name === "FAILED" || name === "REFUNDED") {
+            sentPhase = "failed";
+            detail = "The funding payout did not settle. No claim link was published.";
+          } else {
+            sentPhase = "funding";
+            detail = "Funding on BSC... The claim link stays hidden until this settles.";
+          }
+        }
         if (fresh && ephemeral.current) revealed = { ...ephemeral.current };
+        if (job.row >= 0) update(job.row, { state: name === "FAILED" || name === "REFUNDED" ? "Failed" : name === "SUCCESS" ? "Submitted" : "Funding on BSC..." });
       }
       if (fundedLink) setClaimUrl(fundedLink);
       if (revealed) setFreshCredentials(revealed);
+      summary.phase = sentPhase;
+      summary.detail = detail;
       leftoverSent = summary;
       setSentPayment(summary);
       resetPayoutForm();
@@ -654,9 +732,66 @@ function PayoutScreen() {
 
   const locked = mode === "local" && pocket.local.ready && !pocket.local.unlocked;
   const modeName = payTab === "batch" ? "Batch" : payTab === "cash" ? "BNB Cash Link" : "Send";
-  const summaryAmount = payTab === "cash" ? cashAmount : rows[0]?.amount || "";
   const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
   const choice = (active: boolean) => `h-8 rounded-lg border px-2.5 text-xs ${active ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`;
+  const batchIssues = payTab === "batch" ? payoutIssues(rows, chain) : [];
+  const batchDirty = rows.some((row) => row.address.trim() || row.amount.trim() || row.memo.trim());
+  const summaryAmount = (() => {
+    if (payTab === "cash") return cashAmount ? `${cashAmount.trim().replace(/^\./, "0.")} BNB` : "";
+    const decimals = exact ? dest?.decimals : from?.decimals;
+    const symbol = (exact ? dest?.symbol : from?.symbol) ?? "";
+    if (payTab !== "batch") {
+      const typed = rows[0]?.amount.trim().replace(/^\./, "0.") ?? "";
+      return typed ? `${typed} ${symbol}`.trim() : "";
+    }
+    if (decimals == null || batchIssues.length) return "";
+    try {
+      let total = 0n;
+      for (const row of rows) total += BigInt(exactBaseUnits(row.amount, decimals));
+      return `${formatPretty(formatUnits(total.toString(), decimals))} ${symbol} across ${rows.length} recipient${rows.length === 1 ? "" : "s"}`;
+    } catch {
+      return "";
+    }
+  })();
+  const batchView = reviewKind === "batch" && jobs
+    ? (() => {
+        const visible = jobs.filter((job) => job.row >= 0);
+        const origin = jobs[0];
+        const fromDecimals = tokens.find((token) => token.assetId === origin?.origin)?.decimals ?? from?.decimals ?? 18;
+        const toDecimals = tokens.find((token) => token.assetId === origin?.destination)?.decimals ?? dest?.decimals;
+        let spend = 0n;
+        for (const job of jobs) {
+          const need = quoteAmountIn(job.envelope ?? null, job.swapType === "EXACT_OUTPUT");
+          if (need != null) spend += need;
+        }
+        return {
+          count: visible.length,
+          total: `${formatPretty(formatUnits(spend.toString(), fromDecimals))} ${origin?.fromSymbol ?? ""}`.trim(),
+          lines: visible.map((job) => {
+            const entered = rows[job.row]?.amount?.trim().replace(/^\./, "0.");
+            const shown = entered || formatUnits(job.amount, job.swapType === "EXACT_OUTPUT" ? (toDecimals ?? 18) : fromDecimals);
+            const token = job.swapType === "EXACT_OUTPUT" ? job.toSymbol : job.fromSymbol;
+            return `#${job.row + 1} ${shortPay(job.payoutTo)} -> ${shown} ${token}`;
+          }),
+          fees: batchFeeLine(
+            jobs.map((job) => job.envelope),
+            { fromSymbol: origin?.fromSymbol, toSymbol: origin?.toSymbol, fromDecimals, toDecimals },
+          ),
+        };
+      })()
+    : null;
+
+  function ingestCsv(text: string) {
+    setCsv(text);
+    try {
+      const next = parseCsv(text, chain);
+      clearEphemeral();
+      setRows(next);
+      setError("");
+    } catch (reason) {
+      setError(messageFrom(reason));
+    }
+  }
 
   return (
     <Shell>
@@ -676,6 +811,7 @@ function PayoutScreen() {
                 clearEphemeral();
                 setFreshCredentials(null);
                 setClaimUrl("");
+                setShortfall("");
                 setPayTab(id === "batch" ? "batch" : id === "cash" ? "cash" : "send");
               }}
               options={[
@@ -692,7 +828,7 @@ function PayoutScreen() {
             {payTab === "send" ? (
               <div className="mt-5 grid gap-4">
                 <Field label="Pay from">
-                  <select className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
+                  <select id="pay-from" name="from" className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
                     <option value="">Choose</option>
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
@@ -709,7 +845,7 @@ function PayoutScreen() {
                     </p>
                   ) : null}
                   <div className="flex gap-2">
-                    <input className={inputClass} value={rows[0]?.address ?? ""} onChange={(event) => update(0, { address: event.target.value })} placeholder="0x…" />
+                    <input id="pay-recipient" name="recipient" className={inputClass} value={rows[0]?.address ?? ""} onChange={(event) => update(0, { address: event.target.value })} placeholder="0x…" />
                     <ScanQrButton compact />
                   </div>
                   {contacts.length > 0 ? (
@@ -724,7 +860,7 @@ function PayoutScreen() {
                 {requestWarning ? <Notice>{requestWarning}</Notice> : null}
                 <Field label="Amount">
                   <div className="flex gap-2">
-                    <input className={`${inputClass} discreet`} value={rows[0]?.amount ?? ""} onChange={(event) => update(0, { amount: event.target.value })} placeholder="0.00" />
+                    <input id="pay-amount" name="amount" className={`${inputClass} discreet`} value={rows[0]?.amount ?? ""} onChange={(event) => update(0, { amount: event.target.value })} placeholder="0.00" />
                     {from ? (
                       <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={() => update(0, { amount: formatUnits(from.raw, from.decimals) })}>
                         Max
@@ -774,6 +910,18 @@ function PayoutScreen() {
                       <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm" onClick={fundFresh}>
                         Fund fresh operating wallet
                       </button>
+                      {freshPreview ? (
+                        <div className="rounded-xl border border-white/10 bg-[#141619] p-3">
+                          <h3 className="text-sm font-medium">Fresh wallet generated in memory</h3>
+                          <p className="mt-2 break-all font-mono text-xs">{freshPreview.address}</p>
+                          <p className="mt-2 break-all font-mono text-xs">{freshKeyShown ? freshPreview.privateKey : `${freshPreview.privateKey.slice(0, 6)}••••${freshPreview.privateKey.slice(-4)}`}</p>
+                          <p className="mt-2 text-sm text-secondary">Save this private key now to import into MetaMask or Rabby — it stays only in browser memory and is lost if you reload.</p>
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm" onClick={() => setFreshKeyShown((value) => !value)}>{freshKeyShown ? "Hide" : "Show"}</button>
+                            <CopyButton value={freshPreview.privateKey}>Copy private key</CopyButton>
+                          </div>
+                        </div>
+                      ) : null}
                       <div className="rounded-lg border border-white/10">
                         <button type="button" className="flex h-10 w-full items-center justify-between px-3 text-sm" onClick={() => setSplitOn((value) => !value)} aria-expanded={splitOn}>
                           <span>Privacy split (Split-entry)</span>
@@ -816,7 +964,7 @@ function PayoutScreen() {
                         ) : null}
                       </div>
                       <Field label="Private memo">
-                        <input className={`${inputClass} discreet`} value={rows[0]?.memo ?? ""} onChange={(event) => update(0, { memo: event.target.value })} placeholder="Stored only on this device" />
+                        <input id="pay-memo" name="memo" className={`${inputClass} discreet`} value={rows[0]?.memo ?? ""} onChange={(event) => update(0, { memo: event.target.value })} placeholder="Stored only on this device" />
                       </Field>
                     </div>
                   ) : null}
@@ -842,7 +990,7 @@ function PayoutScreen() {
               <div className="mt-5 grid gap-4">
                 <p className="text-sm text-secondary">Up to 10 recipients. Each one is a separate signature. Refunds stay in the pocket.</p>
                 <Field label="Pay from">
-                  <select className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
+                  <select id="pay-from" name="from" className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
                     <option value="">Choose</option>
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
@@ -870,15 +1018,15 @@ function PayoutScreen() {
                   <div key={index} className="grid gap-2 rounded-xl border border-white/10 bg-[#1B1E23] p-3">
                     <Field label={`Recipient ${index + 1}`}>
                       <div className="flex gap-2">
-                        <input className={inputClass} value={row.address} onChange={(event) => update(index, { address: event.target.value })} placeholder="0x…" />
+                        <input id={`batch-recipient-${index}`} name={`recipient-${index}`} className={inputClass} value={row.address} onChange={(event) => update(index, { address: event.target.value })} placeholder="0x…" />
                         {index === 0 ? <ScanQrButton compact /> : null}
                       </div>
                     </Field>
                     <Field label="Amount">
-                      <input className={`${inputClass} discreet`} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} placeholder="0.00" />
+                      <input id={`batch-amount-${index}`} name={`amount-${index}`} className={`${inputClass} discreet`} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} placeholder="0.00" />
                     </Field>
                     <Field label="Memo">
-                      <input className={`${inputClass} discreet`} value={row.memo} onChange={(event) => update(index, { memo: event.target.value })} />
+                      <input id={`batch-memo-${index}`} name={`memo-${index}`} className={`${inputClass} discreet`} value={row.memo} onChange={(event) => update(index, { memo: event.target.value })} />
                     </Field>
                     {row.state ? <Notice>{row.state}</Notice> : null}
                   </div>
@@ -889,30 +1037,35 @@ function PayoutScreen() {
                   </button>
                 </div>
                 <Field label="Paste or upload CSV (max 10)">
-                  <textarea className="min-h-24 w-full rounded-lg border border-line bg-[#1B1E23] p-3 text-sm" placeholder="address,amount,memo" value={csv} onChange={(event) => setCsv(event.target.value)} />
+                  <textarea id="pay-csv" name="csv" className="min-h-24 w-full rounded-lg border border-line bg-[#1B1E23] p-3 text-sm" placeholder="address,amount,memo" value={csv} onChange={(event) => setCsv(event.target.value)} />
                 </Field>
                 <div className="flex flex-wrap gap-2">
                   <label className="inline-flex h-10 cursor-pointer items-center rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-sm hover:bg-[#22262C]">
                     Upload CSV
-                    <input className="sr-only" type="file" accept=".csv,text/csv" onChange={(event) => event.target.files?.[0]?.text().then(setCsv)} />
+                    <input id="pay-csv-file" name="csvFile" className="sr-only" type="file" accept=".csv,text/csv" onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (!file) return;
+                      void file.text().then((text) => ingestCsv(text));
+                    }} />
                   </label>
-                  <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm disabled:cursor-not-allowed disabled:border-white/10 disabled:text-muted" disabled={!csv.trim()} onClick={() => {
-                    try {
-                      clearEphemeral();
-                      setRows(parseCsv(csv));
-                    } catch (reason) { setError(messageFrom(reason)); }
-                  }}>
+                  <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm disabled:cursor-not-allowed disabled:border-white/10 disabled:text-muted" disabled={!csv.trim()} onClick={() => ingestCsv(csv)}>
                     Use CSV
                   </button>
                 </div>
-                <Primary disabled={!address || busy} onClick={review}>Review batch payout</Primary>
+                {batchDirty && batchIssues.length ? (
+                  <div className="grid gap-1">
+                    {batchIssues.map((issue) => <Notice key={issue} tone="danger">{issue}</Notice>)}
+                  </div>
+                ) : null}
+                <Primary disabled={!address || busy || batchIssues.length > 0} onClick={review}>Review batch payout</Primary>
               </div>
             ) : null}
             {payTab === "cash" ? (
               <div className="mt-5 grid gap-4">
                 <p className="text-sm text-secondary">BNB Cash Link (native BNB only). The key stays in the link fragment and is not stored by Velope. Do not send BEP-20 tokens to a claim link — this page can only sweep native BNB.</p>
                 <Field label="Pay from">
-                  <select className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
+                  <select id="pay-from" name="from" className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
                     <option value="">Choose</option>
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
@@ -922,13 +1075,13 @@ function PayoutScreen() {
                   </select>
                 </Field>
                 <Field label="BNB they can claim">
-                  <input className={`${inputClass} discreet`} value={cashAmount} onChange={(event) => setCashAmount(event.target.value)} placeholder="0.00" />
+                  <input id="cash-amount" name="amount" className={`${inputClass} discreet`} value={cashAmount} onChange={(event) => setCashAmount(event.target.value)} placeholder="0.00" />
                 </Field>
                 <Primary disabled={!address || busy} onClick={reviewCash}>Review cash link</Primary>
                 {claimUrl ? <MaskedLink url={claimUrl} /> : <p className="text-sm text-secondary">The claim link appears after the funding payout is submitted.</p>}
               </div>
             ) : null}
-            {error ? <div className="mt-4"><Notice tone="danger">{error}</Notice></div> : null}
+            {error ? <div className="mt-4 grid gap-1">{error.split("\n").map((line) => <Notice key={line} tone="danger">{line}</Notice>)}</div> : null}
           </section>
         </div>
         <aside className="grid gap-4 lg:sticky lg:top-20 lg:col-span-5">
@@ -950,7 +1103,7 @@ function PayoutScreen() {
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-secondary">Recipient</dt>
-                <dd className="font-mono text-xs">{payTab === "cash" ? "Claim link" : shortPay(rows[0]?.address ?? "")}</dd>
+                <dd className="text-right font-mono text-xs">{payTab === "cash" ? "Claim link" : payTab === "batch" ? `${rows.length} recipient${rows.length === 1 ? "" : "s"}` : shortPay(rows[0]?.address ?? "")}</dd>
               </div>
             </dl>
             <div className="mt-4 flex flex-wrap gap-2">
@@ -975,10 +1128,13 @@ function PayoutScreen() {
           busy={busy || reviewPhase === "signing"}
           phase={sentPayment ? "sent" : reviewPhase}
           sent={sentPayment}
-          error={reviewPhase === "review" ? error : ""}
+          error={reviewPhase === "review" ? shortfall || error : ""}
+          batch={batchView}
+          signDisabled={Boolean(shortfall)}
           onCancel={() => {
             clearEphemeral();
             setJobs(null);
+            setShortfall("");
             setReviewPhase("review");
           }}
           onConfirm={confirm}
