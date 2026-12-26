@@ -7,6 +7,7 @@ import { injected } from "wagmi/connectors";
 import { bsc } from "wagmi/chains";
 import { DiscreetProvider } from "@/components/discreet";
 import { PocketModeProvider } from "@/components/pocket-mode";
+import { BalanceProvider } from "@/components/balance-store";
 
 const bscRpc = [
   http("https://bsc-dataseed.bnbchain.org"),
@@ -30,7 +31,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <WagmiProvider config={config}>
       <QueryClientProvider client={queryClient}>
         <DiscreetProvider>
-          <PocketModeProvider>{children}</PocketModeProvider>
+          <PocketModeProvider>
+            <BalanceProvider>{children}</BalanceProvider>
+          </PocketModeProvider>
         </DiscreetProvider>
       </QueryClientProvider>
     </WagmiProvider>

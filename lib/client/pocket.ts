@@ -164,6 +164,26 @@ export function spendableBalances(balances: PocketBalance[]) {
   });
 }
 
+/** USDT when it has a balance, otherwise the largest spendable pocket balance. */
+export function preferredSpendAsset(balances: PocketBalance[]) {
+  const usable = spendableBalances(balances);
+  const usdt = usable.find((row) => row.symbol.toUpperCase() === "USDT");
+  if (usdt) return usdt.assetId;
+  let best: PocketBalance | undefined;
+  for (const row of usable) {
+    if (!best) {
+      best = row;
+      continue;
+    }
+    const scale = (item: PocketBalance) => {
+      const extra = 18 - Math.min(item.decimals, 18);
+      return BigInt(item.raw) * 10n ** BigInt(Math.max(0, extra));
+    };
+    if (scale(row) > scale(best)) best = row;
+  }
+  return best?.assetId ?? "";
+}
+
 export function pocketTokens(tokens: TokenInfo[]) {
   return tokens.filter((token) => token.blockchain.toLowerCase() !== "bsc");
 }

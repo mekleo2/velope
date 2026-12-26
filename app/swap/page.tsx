@@ -6,10 +6,11 @@ import { useActivePocket } from "@/components/pocket-mode";
 import { QuotePreview } from "@/components/quote-preview";
 import { TokenCombobox } from "@/components/token-combobox";
 import { PocketBalances } from "@/components/balances";
+import { usePocketBalances } from "@/components/balance-store";
 import { Field, Notice, PercentInput, Primary, Segmented, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { findSwapToken } from "@/lib/client/invoice";
-import { formatDisplay, formatPretty, formatUnits, amountsShortfall, parseBalances, parseTokens, parseUnits, pollStatus, quoteOf, quoteSpend, requestBalanceRefresh, signIntent, spendableBalances, spendAtoms, BALANCE_REFRESH, type PocketBalance } from "@/lib/client/pocket";
+import { formatDisplay, formatPretty, formatUnits, amountsShortfall, parseTokens, parseUnits, pollStatus, preferredSpendAsset, quoteOf, quoteSpend, requestBalanceRefresh, signIntent, spendAtoms } from "@/lib/client/pocket";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
 import { saveActiveRecord } from "@/lib/client/localPocket";
 
@@ -17,8 +18,8 @@ import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
 
 export default function SwapPage() {
   const { address, signMessageAsync, mode: signerMode } = useActivePocket();
+  const { spendable: balances, ready: balancesReady } = usePocketBalances();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
-  const [balances, setBalances] = useState<PocketBalance[]>([]);
   const [fromId, setFromId] = useState("");
   const [toId, setToId] = useState("");
   const [amount, setAmount] = useState("");
@@ -31,48 +32,28 @@ export default function SwapPage() {
   const [weights, setWeights] = useState(defaultWeights(3));
   const [tranches, setTranches] = useState<string[]>([]);
   const [trancheIndex, setTrancheIndex] = useState(0);
-  const [balancesReady, setBalancesReady] = useState(false);
   const spendRef = useRef("");
+  const fromTouched = useRef(false);
 
   useEffect(() => {
-    if (!address) return;
     let active = true;
-    ensureSession(address.toLowerCase())
-      .then(async (session) => {
-        if (!session) throw new Error("Unlock the pocket first.");
-        const [tokenPayload, balancePayload] = await Promise.all([
-          apiGet("/api/tokens"),
-          apiGet("/api/balances", session),
-        ]);
-        if (!active) return;
-        const nextTokens = parseTokens(tokenPayload);
-        setTokens(nextTokens);
-        setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
-        setBalancesReady(true);
+    apiGet("/api/tokens")
+      .then((payload) => {
+        if (active) setTokens(parseTokens(payload));
       })
-      .catch((reason) => {
-        if (active) setError(messageFrom(reason));
-      });
+      .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [address]);
+  }, []);
 
   useEffect(() => {
-    function onRefresh() {
-      if (!address) return;
-      ensureSession(address.toLowerCase()).then(async (session) => {
-        if (!session) return;
-        const [tokenPayload, balancePayload] = await Promise.all([apiGet("/api/tokens"), apiGet("/api/balances", session)]);
-        const nextTokens = parseTokens(tokenPayload);
-        setTokens(nextTokens);
-        setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
-        setBalancesReady(true);
-      }).catch(() => undefined);
-    }
-    window.addEventListener(BALANCE_REFRESH, onRefresh);
-    return () => window.removeEventListener(BALANCE_REFRESH, onRefresh);
-  }, [address]);
+    if (!balances.length) return;
+    setFromId((current) => {
+      if (fromTouched.current && balances.some((row) => row.assetId === current)) return current;
+      return preferredSpendAsset(balances) || current;
+    });
+  }, [balances]);
 
   const sourceBalance = balances.find((row) => row.assetId === fromId);
   const totalPct = weights.reduce((sum, weight) => sum + weight, 0);
@@ -184,7 +165,8 @@ export default function SwapPage() {
         setNote(`Tranche ${trancheIndex + 1} of ${tranches.length} signed. Review the next one.`);
       } else {
         setAmount("");
-        setFromId("");
+        fromTouched.current = false;
+        setFromId(preferredSpendAsset(balances));
         setToId("");
         setTranches([]);
         setTrancheIndex(0);
@@ -222,13 +204,13 @@ export default function SwapPage() {
                   {quick.map(([label]) => {
                     const held = balances.find((row) => row.symbol.toUpperCase() === label);
                     return (
-                      <button key={label} type="button" disabled={!held} className={`h-8 rounded-lg border px-2.5 text-xs disabled:opacity-40 ${fromId && held?.assetId === fromId ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`} onClick={() => held && setFromId(held.assetId)}>
+                      <button key={label} type="button" disabled={!held} className={`h-8 rounded-lg border px-2.5 text-xs disabled:opacity-40 ${fromId && held?.assetId === fromId ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`} onClick={() => { if (!held) return; fromTouched.current = true; setFromId(held.assetId); }}>
                         {label}
                       </button>
                     );
                   })}
                 </div>
-                <select id="swap-from" name="from" className={`${inputClass} mt-3`} value={fromId} onChange={(event) => setFromId(event.target.value)}>
+                <select id="swap-from" name="from" className={`${inputClass} mt-3`} value={fromId} onChange={(event) => { fromTouched.current = true; setFromId(event.target.value); }}>
                   <option value="">Choose</option>
                   {balances.map((row) => (
                     <option key={row.assetId} value={row.assetId}>

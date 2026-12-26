@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { isAddress } from "viem";
 import { useAccount } from "wagmi";
 import { CashLinkActions } from "@/components/cash-link-actions";
+import { CreditBanner, usePocketBalances } from "@/components/balance-store";
 import { UnlockPocketCard, useActivePocket } from "@/components/pocket-mode";
 import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
 import { useDiscreet } from "@/components/discreet";
@@ -82,6 +83,7 @@ function readFinal(body: Record<string, unknown>) {
 export default function ActivityPage() {
   const wallet = useAccount();
   const pocket = useActivePocket();
+  const { watchBnbCredit } = usePocketBalances();
   const address = pocket.mode === "local" ? pocket.address : wallet.address;
   const [tab, setTab] = useState<"transactions" | "cash" | "contacts" | "vault">("transactions");
   const [rows, setRows] = useState<ActivityRecord[]>([]);
@@ -109,6 +111,7 @@ export default function ActivityPage() {
   const [hydrated, setHydrated] = useState(false);
   const [nameDraft, setNameDraft] = useState(pocket.local.name ?? "");
   const [editingName, setEditingName] = useState(false);
+  const [creditNote, setCreditNote] = useState<{ amount: string; txHash?: string } | null>(null);
   const discreet = useDiscreet();
   const exportReady = passphraseAccepted(exportPass) && exportPass === exportAgain;
 
@@ -446,6 +449,7 @@ export default function ActivityPage() {
             ) : null}
             {tab === "cash" ? (
               <div className="mt-5 grid gap-5">
+                <CreditBanner note={creditNote} onDismiss={() => setCreditNote(null)} />
                 <p className="text-sm text-secondary">Unclaimed links stay on this device. The claim URL stays hidden until you reveal it.</p>
                 {!hydrated ? <p className="text-sm text-secondary">Loading cash links...</p> : null}
                 {hydrated && cashItems.length === 0 ? <p className="text-sm text-secondary">No cash links yet.</p> : null}
@@ -471,6 +475,10 @@ export default function ActivityPage() {
                                 phase={phase}
                                 account={address ?? ""}
                                 onResolved={(result) => {
+                                  if (result.status === "CANCELLED" && result.reclaimed) {
+                                    setCreditNote({ amount: result.reclaimed, txHash: result.txHash });
+                                    watchBnbCredit();
+                                  }
                                   void persistCash({ ...record, status: result.status, ...(result.txHash ? { txHash: result.txHash } : {}) });
                                 }}
                               />

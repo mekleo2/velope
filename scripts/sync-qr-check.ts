@@ -2,6 +2,7 @@ import type { ActivityRecord, ContactRecord } from "../lib/types";
 import { mergeActivity } from "../lib/client/pocketSync";
 import {
   SYNC_FRAME_LIMIT,
+  SYNC_QUICK_LIMIT,
   SyncInbox,
   SyncQrError,
   deriveSyncKey,
@@ -63,6 +64,11 @@ function payload(pocket: string, transactions: ActivityRecord[], contacts: Conta
     lastBackedUpHash: null,
     lastBackedUpVersion: null,
   };
+}
+
+function qrByteVersionL(length: number) {
+  const caps = [0, 17, 32, 53, 78, 106, 134, 154, 192, 230, 271, 321, 367, 425, 458, 520, 586, 644, 718, 792];
+  return caps.findIndex((cap) => cap >= length);
 }
 
 async function roundtrip(parts: string[], privateKey: string, pocket: string) {
@@ -140,10 +146,12 @@ async function main() {
       statusPayload: { blob: "Z".repeat(3000) },
     }));
   }
-  const one = await encodeSyncQr(payload(pocket, realistic, [
+  const realisticContacts: ContactRecord[] = [
     { id: "c2", label: "Bea", address: address(), chain: "bsc", note: "desk" },
     { id: "c3", label: "Cam", address: address(), chain: "base", note: "" },
-  ]), privateKey);
+  ];
+  const realisticPayload = payload(pocket, realistic, realisticContacts);
+  const one = await encodeSyncQr(realisticPayload, privateKey);
   assert(one.length === 1, `10 txs + 2 contacts should be one frame, got ${one.length} (${one.map((part) => part.length).join("+")})`);
   assert(one[0].length <= SYNC_FRAME_LIMIT, `frame over ${SYNC_FRAME_LIMIT}: ${one[0].length}`);
   assert(!one[0].includes(quoteNoise.slice(0, 40)) && !one[0].includes(receiptNoise.slice(0, 40)), "raw receipt leaked into the QR");
@@ -155,6 +163,18 @@ async function main() {
   const kept = mergedHistory.merged.find((item) => item.id === "real-0");
   assert(kept?.signedQuote?.signature === receiptNoise, "local full receipt was overwritten by the compact sync");
   assert(JSON.stringify(kept?.statusPayload) === JSON.stringify(realistic[0].statusPayload), "local status payload was dropped");
+  const quickPlan = await planSyncQr(realisticPayload, privateKey);
+  assert(quickPlan.recent.length === 1, `quick sync frames: ${quickPlan.recent.length}`);
+  assert(quickPlan.recent[0].length <= SYNC_QUICK_LIMIT, `quick sync is ${quickPlan.recent[0].length} chars`);
+  const quickVersion = qrByteVersionL(quickPlan.recent[0].length);
+  assert(quickVersion >= 1 && quickVersion <= 11, `quick sync QR version ${quickVersion}`);
+  assert(quickPlan.shown >= 3 && quickPlan.shown <= 5, `quick sync should keep 3–5 txs, got ${quickPlan.shown}`);
+  const quickOpened = await roundtrip(quickPlan.recent, privateKey, pocket);
+  assert(quickOpened.transactions.length === quickPlan.shown, "quick sync did not round-trip");
+  assert(quickOpened.contacts.length === 2, "quick sync dropped contacts");
+  assert(quickOpened.address === pocket.toLowerCase(), "quick sync address");
+  assert(!quickOpened.transactions.some((item) => item.signedQuote || item.privateKey || item.txHash), "quick sync leaked a receipt, hash, or payout key");
+  console.log(`quick sync: ${quickPlan.recent[0].length} chars, QR version ${quickVersion}, ${quickPlan.shown} txs`);
   const proof = await encodeSyncQr(payload(pocket, [tx("proof", `/verify?quote=${"R".repeat(900)}&hash=${"ab".repeat(32)}`)]), privateKey);
   const proofOpened = await roundtrip(proof, privateKey, pocket);
   assert(proofOpened.transactions[0]?.memo === `/verify?h=${"ab".repeat(32)}`, "huge verify URL was not shortened");
@@ -168,6 +188,9 @@ async function main() {
   assert(many.length > 1, `expected multiple frames, got ${many.length}`);
   const planned = await planSyncQr(payload(pocket, bulky), privateKey);
   assert(planned.recent.length === 1, "recent sync should be one frame");
+  assert(planned.recent[0].length <= SYNC_QUICK_LIMIT, `recent sync is ${planned.recent[0].length} chars`);
+  const recentOpened = await roundtrip(planned.recent, privateKey, pocket);
+  assert(recentOpened.transactions.length >= 1 && recentOpened.transactions.length <= 5, "recent sync did not round-trip");
   assert(planned.full.length > 1, "full history stays multi-frame");
   const merged = await roundtrip(many, privateKey, pocket);
   assert(merged.transactions.length === 40, "bulk transactions dropped");

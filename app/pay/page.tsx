@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isAddress } from "viem";
@@ -12,6 +12,7 @@ import { CashLinkActions } from "@/components/cash-link-actions";
 import { CopyButton } from "@/components/feedback";
 import { QrFrame } from "@/components/qr-frame";
 import { PocketBalances } from "@/components/balances";
+import { CreditBanner, usePocketBalances } from "@/components/balance-store";
 import { UnlockPocketCard, useActivePocket } from "@/components/pocket-mode";
 import { Field, Notice, PercentInput, Primary, Segmented, Shell, Card, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
@@ -24,21 +25,19 @@ import {
   humanActivityAmount,
   insufficientBalance,
   isNativeToken,
-  parseBalances,
   parseTokens,
   pollStatus,
+  preferredSpendAsset,
   quoteAmountIn,
   quoteDecimals,
   quoteOf,
   quoteSpend,
   requestBalanceRefresh,
   signIntent,
-  spendableBalances,
   spendAtoms,
   amountsShortfall,
   ACTIVITY_REFRESH,
   BALANCE_REFRESH,
-  type PocketBalance,
 } from "@/lib/client/pocket";
 import { listLocalActivity, listLocalContacts, listLocalLinks, pauseAutoLock, resumeAutoLock, saveActiveRecord } from "@/lib/client/localPocket";
 import { readNativeBalance } from "@/lib/client/cashLink";
@@ -239,8 +238,8 @@ function PayoutScreen() {
   const router = useRouter();
   const pocket = useActivePocket();
   const { address, signMessageAsync, mode } = pocket;
+  const { spendable: balances, ready: balancesReady, watchBnbCredit } = usePocketBalances();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
-  const [balances, setBalances] = useState<PocketBalance[]>([]);
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [fromId, setFromId] = useState("");
   const [destId, setDestId] = useState("");
@@ -264,7 +263,7 @@ function PayoutScreen() {
   const [requestWarning, setRequestWarning] = useState("");
   const [payTab, setPayTab] = useState<"send" | "batch" | "cash">("send");
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [balancesReady, setBalancesReady] = useState(false);
+  const [creditNote, setCreditNote] = useState<{ amount: string; txHash?: string } | null>(null);
   const [freshCredentials, setFreshCredentials] = useState<EphemeralKey | null>(null);
   const [freshPreview, setFreshPreview] = useState<EphemeralKey | null>(null);
   const [freshKeyShown, setFreshKeyShown] = useState(false);
@@ -277,6 +276,7 @@ function PayoutScreen() {
   const pendingSearch = useRef<string | null>(null);
   const ephemeral = useRef<EphemeralKey | null>(null);
   const cashTouched = useRef(false);
+  const fromTouched = useRef(false);
 
   function clearEphemeral() {
     ephemeral.current = null;
@@ -291,13 +291,10 @@ function PayoutScreen() {
     return held.privateKey;
   }
 
-  const syncBalances = useCallback((next: PocketBalance[]) => {
-    setBalances(next);
-    setFromId((current) => {
-      if (!current || next.some((row) => row.assetId === current)) return current;
-      return next.length === 1 ? next[0].assetId : "";
-    });
-  }, []);
+  function clearQuoteError() {
+    setError("");
+    setShortfall("");
+  }
 
   useEffect(() => {
     let active = true;
@@ -315,55 +312,41 @@ function PayoutScreen() {
     if (!address) return;
     let active = true;
     const signature = mode === "external" ? readUnlockSignature() : null;
-    ensureSession(address.toLowerCase())
-      .then(async (session) => {
-        if (!session) throw new Error("Unlock the pocket first.");
-        const [tokenPayload, balancePayload] = await Promise.all([apiGet("/api/tokens"), apiGet("/api/balances", session)]);
-        if (!active) return;
-        const nextTokens = parseTokens(tokenPayload);
-        setTokens(nextTokens);
-        syncBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
-        setBalancesReady(true);
-        if (mode === "local") setContacts(listLocalContacts());
-        else if (signature) setContacts(await listContacts(signature, address.toLowerCase()));
-      })
-      .catch((reason) => {
+    void (async () => {
+      try {
+        if (mode === "local") {
+          if (!pocket.local.unlocked) {
+            if (active) setContacts([]);
+            return;
+          }
+          if (active) setContacts(listLocalContacts());
+          return;
+        }
+        if (!signature) return;
+        const people = await listContacts(signature, address.toLowerCase());
+        if (active) setContacts(people);
+      } catch (reason) {
         if (active) setError(messageFrom(reason));
-      });
+      }
+    })();
     return () => {
       active = false;
     };
-  }, [address, mode, syncBalances]);
+  }, [address, mode, pocket.local.unlocked]);
 
   useEffect(() => {
-    if (!address) return;
-    const account = address;
-    let active = true;
-    function onRefresh() {
-      ensureSession(account.toLowerCase())
-        .then(async (session) => {
-          if (!session || !active) return;
-          const [tokenPayload, balancePayload] = await Promise.all([apiGet("/api/tokens"), apiGet("/api/balances", session)]);
-          if (!active) return;
-          const nextTokens = parseTokens(tokenPayload);
-          setTokens(nextTokens);
-          syncBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
-          setBalancesReady(true);
-        })
-        .catch(() => undefined);
+    if (!balances.length) return;
+    if (payTab === "cash") {
+      if (cashTouched.current) return;
+      const bnb = balances.find((row) => row.symbol.toUpperCase() === "BNB");
+      if (bnb) setFromId(bnb.assetId);
+      return;
     }
-    window.addEventListener(BALANCE_REFRESH, onRefresh);
-    return () => {
-      active = false;
-      window.removeEventListener(BALANCE_REFRESH, onRefresh);
-    };
-  }, [address, syncBalances]);
-
-  useEffect(() => {
-    if (payTab !== "cash" || cashTouched.current) return;
-    const bnb = balances.find((row) => row.symbol.toUpperCase() === "BNB");
-    if (bnb) setFromId(bnb.assetId);
-  }, [payTab, balances]);
+    setFromId((current) => {
+      if (fromTouched.current && balances.some((row) => row.assetId === current)) return current;
+      return preferredSpendAsset(balances) || current;
+    });
+  }, [balances, payTab]);
 
   useEffect(() => {
     let alive = true;
@@ -478,6 +461,7 @@ function PayoutScreen() {
   const dest = tokens.find((token) => token.assetId === destId);
 
   function update(index: number, patch: Partial<Row>) {
+    if (typeof patch.address === "string" || typeof patch.amount === "string") clearQuoteError();
     if (typeof patch.address === "string") {
       const held = ephemeral.current;
       if (!held || held.address.toLowerCase() !== patch.address.trim().toLowerCase()) clearEphemeral();
@@ -548,7 +532,6 @@ function PayoutScreen() {
     if (quoted.some((job) => !job.envelope?.quote?.depositAddress)) throw new Error("Verified quote did not include a deposit address.");
     const gap = quotedShortfall(quoted);
     setShortfall(gap);
-    if (gap) setError(gap);
     const sample = nextJobs[0];
     setHygiene(sample ? hygieneCheck(history, rows[0]?.amount || cashAmount, sample.fromSymbol) : null);
     setReviewPhase("review");
@@ -906,10 +889,10 @@ function PayoutScreen() {
       setError("");
     } catch (reason) {
       const message = messageFrom(reason);
+      setError("");
       setCsvFault(message);
       setRows([empty()]);
       clearEphemeral();
-      setError(message);
     }
   }
 
@@ -930,7 +913,7 @@ function PayoutScreen() {
               onChange={(id) => {
                 clearEphemeral();
                 setFreshCredentials(null);
-                setShortfall("");
+                clearQuoteError();
                 const next = id === "batch" ? "batch" : id === "cash" ? "cash" : "send";
                 if (next === "cash") cashTouched.current = false;
                 setPayTab(next);
@@ -949,7 +932,7 @@ function PayoutScreen() {
             {payTab === "send" ? (
               <div className="mt-5 grid gap-4">
                 <Field label="Pay from">
-                  <select id="pay-from" name="from" className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
+                  <select id="pay-from" name="from" className={inputClass} value={fromId} onChange={(event) => { fromTouched.current = true; clearQuoteError(); setFromId(event.target.value); }}>
                     <option value="">Choose</option>
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
@@ -1111,7 +1094,7 @@ function PayoutScreen() {
               <div className="mt-5 grid gap-4">
                 <p className="text-sm text-secondary">Up to 10 recipients. Each one is a separate signature. Refunds stay in the pocket.</p>
                 <Field label="Pay from">
-                  <select id="pay-from" name="from" className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
+                  <select id="pay-from" name="from" className={inputClass} value={fromId} onChange={(event) => { fromTouched.current = true; clearQuoteError(); setFromId(event.target.value); }}>
                     <option value="">Choose</option>
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
@@ -1203,6 +1186,7 @@ function PayoutScreen() {
                     value={fromId}
                     onChange={(event) => {
                       cashTouched.current = true;
+                      clearQuoteError();
                       setFromId(event.target.value);
                     }}
                   >
@@ -1216,7 +1200,7 @@ function PayoutScreen() {
                   <p className="mt-2 text-sm text-secondary">Fund from any pocket token — recipient always sweeps native BNB.</p>
                 </Field>
                 <Field label="BNB they can claim">
-                  <input id="cash-amount" name="amount" autoComplete="off" className={`${inputClass} discreet`} value={cashAmount} onChange={(event) => setCashAmount(event.target.value)} placeholder="0.00" />
+                  <input id="cash-amount" name="amount" autoComplete="off" className={`${inputClass} discreet`} value={cashAmount} onChange={(event) => { clearQuoteError(); setCashAmount(event.target.value); }} placeholder="0.00" />
                 </Field>
                 <Primary disabled={!address || busy} onClick={reviewCash}>Review cash link</Primary>
               </div>
@@ -1254,6 +1238,9 @@ function PayoutScreen() {
               {summaryAmount && hygiene ? hygiene.text : "Off-chain settlement. A public payout on BSC does not reveal the pocket balance."}
             </p>
           </section>
+          {payTab === "cash" ? (
+            <CreditBanner note={creditNote} onDismiss={() => setCreditNote(null)} />
+          ) : null}
           {payTab === "cash" && activeLinks.length ? (
             <section className="rounded-xl border border-line bg-surface p-5">
               <h2 className="text-base font-medium">Active cash links</h2>
@@ -1282,6 +1269,10 @@ function PayoutScreen() {
                             status: result.status,
                             ...(result.txHash ? { txHash: result.txHash } : {}),
                           }).then(() => {
+                            if (result.status === "CANCELLED" && result.reclaimed) {
+                              setCreditNote({ amount: result.reclaimed, txHash: result.txHash });
+                              watchBnbCredit();
+                            }
                             requestBalanceRefresh();
                             window.dispatchEvent(new Event(ACTIVITY_REFRESH));
                           });
@@ -1339,6 +1330,10 @@ function PayoutScreen() {
               const current = existing.find((row) => row.id === id) ?? existing.find((row) => key && row.privateKey === key);
               if (!current) return;
               await saveActiveRecord(mode, account, { ...current, status: result.status, ...(result.txHash ? { txHash: result.txHash } : {}) });
+              if (result.status === "CANCELLED" && result.reclaimed) {
+                setCreditNote({ amount: result.reclaimed, txHash: result.txHash });
+                watchBnbCredit();
+              }
               requestBalanceRefresh();
               if (typeof window !== "undefined") window.dispatchEvent(new Event(ACTIVITY_REFRESH));
             })();
@@ -1346,7 +1341,7 @@ function PayoutScreen() {
           onCancel={() => {
             clearEphemeral();
             setJobs(null);
-            setShortfall("");
+            clearQuoteError();
             setReviewPhase("review");
           }}
           onConfirm={confirm}

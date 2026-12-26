@@ -5,6 +5,7 @@ export const SYNC_QR_PREFIX = "vpsync1";
 const SYNC_SALT = "velope:sync-qr:v1";
 const CHUNK_BYTES = 579;
 const FRAME_LIMIT = 792;
+export const SYNC_QUICK_LIMIT = 320;
 const MAX_CHUNKS = 64;
 const MAX_JSON = 256 * 1024;
 const MAX_RECORDS = 400;
@@ -751,35 +752,75 @@ export async function encodeSyncQr(payload: SyncPayloadV1, privateKeyHex: string
   return parts.map((part, index) => `${SYNC_QR_PREFIX}:${session}.${index}.${parts.length}.${bytesToB64Url(part)}`);
 }
 
-async function largestFit(limit: number, run: (count: number) => Promise<string[]>) {
-  let lo = 0;
-  let hi = limit;
-  let best = 0;
-  let frames: string[] = [];
-  while (lo <= hi) {
-    const mid = Math.floor((lo + hi) / 2);
-    const got = await run(mid);
-    if (got.length <= 1) {
-      best = mid;
-      frames = got;
-      lo = mid + 1;
-    } else hi = mid - 1;
+function slimQuickRecord(record: ActivityRecord, mode: "rich" | "plain"): ActivityRecord {
+  return {
+    id: record.id,
+    kind: record.kind,
+    createdAt: record.createdAt,
+    memo: mode === "plain" ? "" : compactMemo(record.memo).slice(0, 24),
+    amount: record.amount,
+    symbol: record.symbol,
+    assetId: record.assetId,
+    ...(mode === "rich" && record.status ? { status: record.status } : {}),
+    ...(mode === "rich" && record.counterparty ? { counterparty: record.counterparty } : {}),
+    ...(record.privateKey ? { privateKey: record.privateKey } : {}),
+  };
+}
+
+function quickShell(payload: SyncPayloadV1, transactions: ActivityRecord[], links: ActivityRecord[]): SyncPayloadV1 {
+  return {
+    v: 1,
+    address: payload.address,
+    exportedAt: payload.exportedAt,
+    transactions,
+    contacts: payload.contacts,
+    ...(links.length ? { links } : {}),
+    ...(payload.name ? { name: payload.name } : {}),
+    ...(payload.backupConfirmed ? { backupConfirmed: true } : {}),
+  };
+}
+
+async function buildQuickSync(payload: SyncPayloadV1, privateKeyHex: string) {
+  const txs = [...payload.transactions].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
+  const links = [...(payload.links ?? [])].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
+  const modes = [
+    { party: true, plain: false },
+    { party: false, plain: false },
+    { party: false, plain: true },
+  ] as const;
+  for (let txCount = Math.min(5, txs.length); txCount >= 1; txCount -= 1) {
+    for (const mode of modes) {
+      const style = mode.plain ? "plain" : "rich";
+      for (let linkCount = links.length; linkCount >= 0; linkCount -= 1) {
+        const chosen = txs.slice(0, txCount).map((record) => {
+          const slim = slimQuickRecord(record, style);
+          if (!mode.party) delete slim.counterparty;
+          return slim;
+        });
+        const frames = await encodeSyncQr(
+          quickShell(payload, chosen, links.slice(0, linkCount).map((record) => slimQuickRecord(record, style))),
+          privateKeyHex,
+        );
+        if (frames.length === 1 && frames[0].length <= SYNC_QUICK_LIMIT) return { frames, shown: txCount };
+      }
+    }
   }
-  return { best, frames };
+  const frames = await encodeSyncQr(quickShell(payload, [], []), privateKeyHex);
+  if (frames.length === 1 && frames[0].length <= SYNC_QUICK_LIMIT) return { frames, shown: 0 };
+  return { frames: [] as string[], shown: 0 };
 }
 
 export async function planSyncQr(payload: SyncPayloadV1, privateKeyHex: string) {
   const full = await encodeSyncQr(payload, privateKeyHex);
-  if (full.length <= 1) return { recent: full, full, shown: payload.transactions.length };
-  const txs = [...payload.transactions].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
-  const links = [...(payload.links ?? [])].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
-  const linksFit = await largestFit(links.length, (count) =>
-    encodeSyncQr({ ...payload, transactions: [], links: links.slice(0, count) }, privateKeyHex),
-  );
-  const recentFit = await largestFit(txs.length, (count) =>
-    encodeSyncQr({ ...payload, transactions: txs.slice(0, count), links: links.slice(0, linksFit.best) }, privateKeyHex),
-  );
-  return { recent: recentFit.frames.length ? recentFit.frames : linksFit.frames, full, shown: recentFit.best };
+  if (full.length === 1 && full[0].length <= SYNC_QUICK_LIMIT) {
+    return { recent: full, full, shown: payload.transactions.length };
+  }
+  const quick = await buildQuickSync(payload, privateKeyHex);
+  return {
+    recent: quick.frames.length ? quick.frames : full.slice(0, 1),
+    full,
+    shown: quick.frames.length ? quick.shown : payload.transactions.length,
+  };
 }
 
 export async function openSyncPackage(packed: Uint8Array, privateKeyHex: string, address: string): Promise<SyncPayloadV1> {

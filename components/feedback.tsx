@@ -52,7 +52,7 @@ export function RefreshIcon({ spinning }: { spinning: boolean }) {
   );
 }
 
-export function RefreshButton({ onRefresh, updatedAt = 0, compact = false }: { onRefresh: () => Promise<void>; updatedAt?: number; compact?: boolean }) {
+export function RefreshButton({ onRefresh, updatedAt = 0, compact = false, busy = false }: { onRefresh: () => Promise<void>; updatedAt?: number; compact?: boolean; busy?: boolean }) {
   const [phase, setPhase] = useState<"idle" | "busy" | "done">("idle");
   const [error, setError] = useState("");
   const [stamp, setStamp] = useState("");
@@ -82,7 +82,7 @@ export function RefreshButton({ onRefresh, updatedAt = 0, compact = false }: { o
   return (
     <span className={`inline-flex items-center gap-2 ${compact ? "" : "flex-col"}`}>
       <button type="button" disabled={phase === "busy"} className={`inline-flex items-center justify-center gap-2 rounded-lg border border-line text-sm disabled:opacity-60 ${compact ? "h-8 w-8" : "h-10 px-3"}`} onClick={() => void run()} aria-label="Refresh">
-        <RefreshIcon spinning={phase === "busy"} />
+        <RefreshIcon spinning={phase === "busy" || busy} />
         {compact ? null : phase === "busy" ? "Refreshing…" : phase === "done" ? "Updated" : "Refresh"}
       </button>
       {stamp ? <span className="text-xs text-muted">Updated {stamp}</span> : null}

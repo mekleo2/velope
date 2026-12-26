@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { copyText } from "@/components/feedback";
 import { messageFrom } from "@/lib/client/api";
 import { claimKeyFromUrl, notifyPocketDeposit, pocketBscDeposit, previewNativeSweep, sweepNativeBnb } from "@/lib/client/cashLink";
@@ -26,6 +27,8 @@ function shareLinks(url: string) {
   };
 }
 
+type SweepAsk = { key: `0x${string}`; destination: `0x${string}`; amount: string };
+
 export function CashLinkActions({
   url,
   phase,
@@ -36,7 +39,7 @@ export function CashLinkActions({
   url: string;
   phase: CashPhase;
   account: string;
-  onResolved: (result: { status: "CLAIMED" | "CANCELLED"; txHash?: string; note: string }) => void;
+  onResolved: (result: { status: "CLAIMED" | "CANCELLED"; txHash?: string; note: string; reclaimed?: string }) => void;
   variant?: "panel" | "compact" | "modal";
 }) {
   const [busy, setBusy] = useState(false);
@@ -45,9 +48,11 @@ export function CashLinkActions({
   const [copied, setCopied] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [shareUrl, setShareUrl] = useState("");
-  const safe = Boolean(shareUrl) && !UNSAFE_URL.test(shareUrl);
-  const links = shareLinks(shareUrl);
+  const [ask, setAsk] = useState<SweepAsk | null>(null);
   const modal = variant === "modal";
+  const liveUrl = modal ? url : shareUrl;
+  const safe = Boolean(liveUrl) && !UNSAFE_URL.test(liveUrl);
+  const links = shareLinks(liveUrl);
 
   useEffect(() => {
     setShareUrl(url);
@@ -102,12 +107,22 @@ export function CashLinkActions({
         setError("Not enough BNB in this cash link to cover BSC network gas.");
         return;
       }
-      const approved = window.confirm(
-        `Reclaim ~${formatDisplay(preview.value.toString(), 18)} BNB back to your pocket deposit address (minus BSC gas)?`,
-      );
-      if (!approved) return;
-      const sent = await sweepNativeBnb(key, destination);
+      setAsk({ key, destination, amount: formatDisplay(preview.value.toString(), 18) });
+    } catch (reason) {
+      setError(sweepError(reason) || messageFrom(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmReclaim() {
+    if (!ask) return;
+    setBusy(true);
+    setError("");
+    try {
+      const sent = await sweepNativeBnb(ask.key, ask.destination);
       if (!sent.ok && sent.reason === "empty") {
+        setAsk(null);
         if (phase === "funding") {
           setError("Still funding. Nothing to reclaim yet.");
           return;
@@ -120,14 +135,17 @@ export function CashLinkActions({
         return;
       }
       try {
-        await notifyPocketDeposit(sent.hash, destination);
+        await notifyPocketDeposit(sent.hash, ask.destination);
       } catch {
         // The BSC transfer is already confirmed. Pocket credit can catch up from the tx.
       }
+      const reclaimed = formatDisplay(sent.value.toString(), 18);
+      setAsk(null);
       onResolved({
         status: "CANCELLED",
         txHash: sent.hash,
-        note: `Cancelled. Reclaimed ~${formatDisplay(sent.value.toString(), 18)} BNB to your pocket.`,
+        reclaimed,
+        note: `Cancelled. Reclaimed ~${reclaimed} BNB to your pocket.`,
       });
     } catch (reason) {
       setError(sweepError(reason) || messageFrom(reason));
@@ -139,11 +157,38 @@ export function CashLinkActions({
   if (phase !== "ready" && phase !== "funding") return null;
   const canShare = phase === "ready";
 
-  const urlBox = shown && canShare && shareUrl ? (
-    <p className="break-all rounded-lg border border-white/10 bg-[#1B1E23] px-3 py-2 text-left font-mono text-xs">{shareUrl}</p>
+  const urlBox = shown && canShare && liveUrl ? (
+    <p className="break-all rounded-lg border border-white/10 bg-[#1B1E23] px-3 py-2 text-left font-mono text-xs">{liveUrl}</p>
   ) : null;
 
   const secondary = "inline-flex h-10 items-center justify-center rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]";
+  const confirm = ask && typeof document !== "undefined"
+    ? createPortal(
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-label="Reclaim BNB">
+          <div className="w-full max-w-md rounded-xl border border-white/10 bg-[#141619] p-5 text-center">
+            <h2 className="text-lg font-medium">Reclaim BNB</h2>
+            <p className="mt-3 text-sm text-secondary">Reclaim ~{ask.amount} BNB back to your pocket deposit address (minus BSC gas)?</p>
+            <div className="mt-5 flex items-center justify-center gap-2">
+              <button type="button" className={secondary} disabled={busy} onClick={() => setAsk(null)}>
+                Cancel
+              </button>
+              <button type="button" className="inline-flex h-10 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-60" disabled={busy} onClick={() => void confirmReclaim()}>
+                {busy ? "Reclaiming..." : "Reclaim BNB"}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )
+    : null;
+
+  const reclaimLink = (
+    <div className="mt-3 border-t border-white/10 pt-3 text-center">
+      <button type="button" className="text-sm text-muted underline-offset-2 hover:text-secondary hover:underline disabled:opacity-60" disabled={busy} onClick={() => void reclaim()}>
+        {busy ? "Reclaiming..." : "Cancel & reclaim"}
+      </button>
+    </div>
+  );
 
   if (modal) {
     return (
@@ -167,10 +212,9 @@ export function CashLinkActions({
             </a>
           ) : null}
         </div>
-        <button type="button" className="text-sm text-secondary hover:text-fg disabled:opacity-60" disabled={busy} onClick={() => void reclaim()}>
-          {busy ? "Reclaiming..." : "Cancel & reclaim"}
-        </button>
+        {reclaimLink}
         {error ? <p className="text-sm text-danger">{error}</p> : null}
+        {confirm}
       </div>
     );
   }
@@ -181,38 +225,35 @@ export function CashLinkActions({
   return (
     <div className={variant === "compact" ? "mt-3 grid gap-2" : "mt-2 grid gap-2"}>
       {urlBox}
-      <div className="flex flex-wrap items-center gap-2">
-        {canShare ? (
-          <>
-            <button type="button" className={secondary} onClick={() => void copyLink()}>
-              {copyLabel}
+      {canShare ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={secondary} onClick={() => void copyLink()}>
+            {copyLabel}
+          </button>
+          <button type="button" className={secondary} onClick={() => setShown((value) => !value)}>
+            {revealLabel}
+          </button>
+          {variant === "compact" ? (
+            <button type="button" className={secondary} onClick={() => void share()}>
+              Share
             </button>
-            <button type="button" className={secondary} onClick={() => setShown((value) => !value)}>
-              {revealLabel}
-            </button>
-            {variant === "compact" ? (
-              <button type="button" className={secondary} onClick={() => void share()}>
-                Share
-              </button>
-            ) : safe ? (
-              <>
-                <a className={secondary} href={links.telegram} target="_blank" rel="noreferrer">Telegram</a>
-                <a className={secondary} href={links.whatsapp} target="_blank" rel="noreferrer">WhatsApp</a>
-              </>
-            ) : null}
-          </>
-        ) : null}
-        <button type="button" className={secondary} disabled={busy} onClick={() => void reclaim()}>
-          {busy ? "Reclaiming..." : "Cancel & reclaim"}
-        </button>
-      </div>
+          ) : safe ? (
+            <>
+              <a className={secondary} href={links.telegram} target="_blank" rel="noreferrer">Telegram</a>
+              <a className={secondary} href={links.whatsapp} target="_blank" rel="noreferrer">WhatsApp</a>
+            </>
+          ) : null}
+        </div>
+      ) : null}
       {canShare && shareOpen && safe ? (
         <div className="flex flex-wrap gap-2">
           <a className={secondary} href={links.telegram} target="_blank" rel="noreferrer">Telegram</a>
           <a className={secondary} href={links.whatsapp} target="_blank" rel="noreferrer">WhatsApp</a>
         </div>
       ) : null}
+      {reclaimLink}
       {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {confirm}
     </div>
   );
 }

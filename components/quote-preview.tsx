@@ -89,7 +89,7 @@ export function QuotePreview({
   quoting?: boolean;
   progress?: string;
   account?: string;
-  onCashResolved?: (result: { status: "CLAIMED" | "CANCELLED"; txHash?: string; note: string }) => void;
+  onCashResolved?: (result: { status: "CLAIMED" | "CANCELLED"; txHash?: string; note: string; reclaimed?: string }) => void;
 }) {
   const [open, setOpen] = useState(false);
   const signing = phase === "signing";

@@ -39,18 +39,67 @@ function liveDetector() {
   }
 }
 
-function SyncCamera({ onCode, onBlocked }: { onCode: (value: string) => void; onBlocked: () => void }) {
+function SyncCamera({ onCode, onBlocked, onReady }: { onCode: (value: string) => void; onBlocked: () => void; onReady: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const onCodeRef = useRef(onCode);
   const onBlockedRef = useRef(onBlocked);
+  const onReadyRef = useRef(onReady);
   onCodeRef.current = onCode;
   onBlockedRef.current = onBlocked;
+  onReadyRef.current = onReady;
 
   useEffect(() => {
     const video = videoRef.current;
     let stop = false;
-    let timer = 0;
+    let frame = 0;
     let stream: MediaStream | null = null;
+    let scanning = false;
+    let last = 0;
+    let readySent = false;
+    const tools: {
+      detector: LiveDetector | null;
+      jsQR: ((data: Uint8ClampedArray, width: number, height: number, options?: { inversionAttempts?: "dontInvert" }) => { data: string } | null) | null;
+      canvas: HTMLCanvasElement;
+      context: CanvasRenderingContext2D | null;
+    } = {
+      detector: null,
+      jsQR: null,
+      canvas: document.createElement("canvas"),
+      context: null,
+    };
+    tools.context = tools.canvas.getContext("2d", { willReadFrequently: true });
+    async function scanOnce() {
+      if (stop || !video) return;
+      const width = video.videoWidth;
+      const height = video.videoHeight;
+      if (!width || !height) return;
+      if (!readySent) {
+        readySent = true;
+        onReadyRef.current();
+      }
+      if (!tools.jsQR || !tools.context) return;
+      let raw = "";
+      if (tools.detector) {
+        try {
+          const found = await tools.detector.detect(video);
+          raw = found.find((item) => item.rawValue)?.rawValue ?? "";
+        } catch {
+          raw = "";
+        }
+      }
+      if (!raw) {
+        const side = Math.min(width, height);
+        const sx = Math.floor((width - side) / 2);
+        const sy = Math.floor((height - side) / 2);
+        const out = Math.max(side, 640);
+        tools.canvas.width = out;
+        tools.canvas.height = out;
+        tools.context.drawImage(video, sx, sy, side, side, 0, 0, out, out);
+        const image = tools.context.getImageData(0, 0, out, out);
+        raw = tools.jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" })?.data ?? "";
+      }
+      if (raw) onCodeRef.current(raw);
+    }
     async function run() {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
@@ -67,39 +116,19 @@ function SyncCamera({ onCode, onBlocked }: { onCode: (value: string) => void; on
         }
         video.srcObject = stream;
         await video.play();
-        const native = liveDetector();
-        const jsQR = (await import("jsqr")).default;
-        const canvas = document.createElement("canvas");
-        const context = canvas.getContext("2d", { willReadFrequently: true });
-        const tick = async () => {
-          if (stop || !video || !context) return;
-          const width = video.videoWidth;
-          const height = video.videoHeight;
-          let raw = "";
-          if (width && height) {
-            if (native) {
-              try {
-                const found = await native.detect(video);
-                raw = found.find((item) => item.rawValue)?.rawValue ?? "";
-              } catch {
-                raw = "";
-              }
-            }
-            if (!raw) {
-              const crop = 0.72;
-              const cw = Math.max(1, Math.floor(width * crop));
-              const ch = Math.max(1, Math.floor(height * crop));
-              canvas.width = cw;
-              canvas.height = ch;
-              context.drawImage(video, Math.floor((width - cw) / 2), Math.floor((height - ch) / 2), cw, ch, 0, 0, cw, ch);
-              const image = context.getImageData(0, 0, cw, ch);
-              raw = jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" })?.data ?? "";
-            }
-          }
-          if (raw) onCodeRef.current(raw);
-          if (!stop) timer = window.setTimeout(() => void tick(), 140);
+        tools.detector = liveDetector();
+        tools.jsQR = (await import("jsqr")).default;
+        const loop = (now: number) => {
+          if (stop) return;
+          frame = window.requestAnimationFrame(loop);
+          if (scanning || now - last < 150) return;
+          last = now;
+          scanning = true;
+          void scanOnce().finally(() => {
+            scanning = false;
+          });
         };
-        void tick();
+        frame = window.requestAnimationFrame(loop);
       } catch {
         if (!stop) onBlockedRef.current();
       }
@@ -107,14 +136,14 @@ function SyncCamera({ onCode, onBlocked }: { onCode: (value: string) => void; on
     void run();
     return () => {
       stop = true;
-      window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
       stream?.getTracks().forEach((track) => track.stop());
     };
   }, []);
 
   return (
     <>
-      <video ref={videoRef} className="aspect-video w-full bg-black object-cover" muted playsInline autoPlay />
+      <video ref={videoRef} className="aspect-square w-full bg-black object-cover" muted playsInline autoPlay />
       <BrassFinder />
     </>
   );
@@ -131,6 +160,7 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
   const [twoWay, setTwoWay] = useState(false);
   const [paste, setPaste] = useState("");
   const [cameraError, setCameraError] = useState("");
+  const [cameraReady, setCameraReady] = useState(false);
   const [done, setDone] = useState(false);
   const inboxRef = useRef(new SyncInbox());
   const openingRef = useRef(false);
@@ -271,17 +301,18 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
         }
         if (!raw) {
           const canvas = document.createElement("canvas");
-          const crop = 0.85;
-          const cw = Math.max(1, Math.floor(bitmap.width * crop));
-          const ch = Math.max(1, Math.floor(bitmap.height * crop));
-          canvas.width = cw;
-          canvas.height = ch;
+          const side = Math.min(bitmap.width, bitmap.height);
+          const sx = Math.floor((bitmap.width - side) / 2);
+          const sy = Math.floor((bitmap.height - side) / 2);
+          const out = Math.max(side, 640);
+          canvas.width = out;
+          canvas.height = out;
           const context = canvas.getContext("2d", { willReadFrequently: true });
           if (!context) throw new Error("unreadable");
-          context.drawImage(bitmap, Math.floor((bitmap.width - cw) / 2), Math.floor((bitmap.height - ch) / 2), cw, ch, 0, 0, cw, ch);
-          const image = context.getImageData(0, 0, cw, ch);
+          context.drawImage(bitmap, sx, sy, side, side, 0, 0, out, out);
+          const image = context.getImageData(0, 0, out, out);
           const jsQR = (await import("jsqr")).default;
-          raw = jsQR(image.data, image.width, image.height)?.data ?? "";
+          raw = jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" })?.data ?? "";
         }
       } else {
         const detector = new BarcodeDetector({ formats: ["qr_code"] });
@@ -326,6 +357,7 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
             <SyncCamera
               onCode={(raw) => finish(raw)}
               onBlocked={() => setCameraError("Camera permission was denied or no camera is available. Upload a QR image instead.")}
+              onReady={() => setCameraReady(true)}
             />
           ) : (
             <>
@@ -352,6 +384,11 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
             </>
           )}
         </div>
+        {mode === "sync" && !done && !cameraError ? (
+          <p className="text-sm text-secondary" aria-live="polite">
+            {cameraReady ? "Camera ready — hold steady 15–25 cm from screen" : "Starting the camera…"}
+          </p>
+        ) : null}
         <label className="inline-flex h-11 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-sm hover:bg-[#22262C]">
           Upload QR image
           <input
@@ -369,7 +406,7 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
         {mode === "sync" ? (
           <>
             <label className="grid gap-1 text-sm text-secondary">
-              Paste a sync code
+              Paste full sync code
               <textarea
                 className="min-h-16 w-full rounded-lg border border-white/10 bg-[#1B1E23] px-3 py-2 text-xs text-fg"
                 value={paste}

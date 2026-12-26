@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { messageFrom } from "@/lib/client/api";
 import { copyText } from "@/components/feedback";
 import { createSyncPayload, peekLocalAddress, peekLocalKey } from "@/lib/client/localPocket";
-import { planSyncQr } from "@/lib/client/syncQr";
+import { planSyncQr, SYNC_QUICK_LIMIT } from "@/lib/client/syncQr";
 
 export function SyncQrModal({ onClose }: { onClose: () => void }) {
   const [txCount, setTxCount] = useState(0);
@@ -50,11 +50,11 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
         setContactCount(payload.contacts.length);
         const planned = await planSyncQr(payload, key);
         if (!active) return;
-        const showFull = planned.full.length <= 1;
+        const dense = planned.full.length > 1 || planned.full.some((part) => part.length > SYNC_QUICK_LIMIT);
         setFullFrames(planned.full.length);
         setShownCount(planned.shown);
         setHistory(false);
-        setRecentParts(showFull ? planned.full : planned.recent);
+        setRecentParts(dense ? planned.recent : planned.full);
         setFullParts(planned.full);
         setIndex(0);
       } catch (reason) {
@@ -67,6 +67,7 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
   }, []);
 
   const parts = history ? fullParts : recentParts;
+  const alternate = fullParts.length !== recentParts.length || fullParts.some((part, index) => part !== recentParts[index]);
 
   useEffect(() => {
     let active = true;
@@ -125,7 +126,7 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
         {short ? <p className="font-mono text-xs text-muted">Pocket {short}</p> : null}
         {parts.length ? (
           <p className="text-xs text-muted">
-            {history || fullFrames <= 1
+            {history || !alternate
               ? `${txCount} ${txCount === 1 ? "transaction" : "transactions"} · ${contactCount} ${contactCount === 1 ? "contact" : "contacts"} · ${fullFrames} ${fullFrames === 1 ? "QR frame" : "QR frames"}`
               : `Recent sync · latest ${shownCount} of ${txCount} transactions · 1 QR frame`}
           </p>
@@ -140,13 +141,15 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
         </div>
         {parts.length ? (
           <>
-            {fullFrames <= 1 ? (
+            {fullFrames <= 1 && !alternate ? (
               <p className="text-sm text-secondary">Scan this once from Activity → Vault & Backup → Scan sync QR on your other device.</p>
             ) : (
               <p className="text-sm text-secondary">
                 {history
-                  ? `Frame ${index + 1} of ${parts.length}. Recent sync is one QR when you do not need the older history.`
-                  : "One QR with the latest activity, every contact, and backup status. Older history stays in the full code."}
+                  ? parts.some((part) => part.length > 320)
+                    ? `Frame ${index + 1} of ${parts.length}. This code is dense — if the camera struggles, use Copy full sync code.`
+                    : `Frame ${index + 1} of ${parts.length}. Recent sync is one QR when you do not need the older history.`
+                  : "One large QR with the latest activity, every contact, and backup status. Older history stays in the full code."}
               </p>
             )}
             {fullFrames > 1 && history ? (
@@ -162,23 +165,10 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
                 </button>
               </div>
             ) : null}
-            <div className="flex flex-wrap gap-2">
-              {fullFrames > 1 ? (
-                <button
-                  type="button"
-                  className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
-                  onClick={() => {
-                    setHistory((value) => !value);
-                    setIndex(0);
-                    setPlaying(true);
-                  }}
-                >
-                  {history ? "Recent sync" : `Full history (${fullFrames} frames)`}
-                </button>
-              ) : null}
+            <div className="grid gap-2">
               <button
                 type="button"
-                className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
+                className="inline-flex h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover"
                 onClick={() => {
                   void copyText(fullParts.join("\n"))
                     .then(() => {
@@ -190,6 +180,20 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
               >
                 {copied || "Copy full sync code"}
               </button>
+              <p className="text-xs text-muted">AirDrop, Messages, or clipboard. Paste it into Scan sync QR on the other phone.</p>
+              {alternate ? (
+                <button
+                  type="button"
+                  className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
+                  onClick={() => {
+                    setHistory((value) => !value);
+                    setIndex(0);
+                    setPlaying(true);
+                  }}
+                >
+                  {history ? "Recent sync" : `Full history (${fullFrames} ${fullFrames === 1 ? "frame" : "frames"})`}
+                </button>
+              ) : null}
             </div>
           </>
         ) : null}
