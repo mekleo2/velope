@@ -244,12 +244,18 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
         const need = BigInt(parseUnits(qty, base.decimals));
         const held = balances.find((row) => row.assetId === base.assetId);
         const raw = held ? BigInt(held.raw) : 0n;
-        if (need > raw) throw new Error(insufficientBalance(base.symbol, need, raw, base.decimals));
+        if (need > raw) {
+          const gap = insufficientBalance(base.symbol, need, raw, base.decimals);
+          if (gap) throw new Error(gap);
+        }
       } else {
         const need = quoteNotional(qty, px, quote.decimals);
         const held = balances.find((row) => row.assetId === quote.assetId);
         const raw = held ? BigInt(held.raw) : 0n;
-        if (need > raw) throw new Error(insufficientBalance(quote.symbol, need, raw, quote.decimals));
+        if (need > raw) {
+          const gap = insufficientBalance(quote.symbol, need, raw, quote.decimals);
+          if (gap) throw new Error(gap);
+        }
       }
       const deadline = new Date(Date.now() + Number(days || "7") * 24 * 60 * 60 * 1000).toISOString();
       const created = await apiPost(
@@ -273,7 +279,8 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
         const raw = held ? BigInt(held.raw) : 0n;
         const required = BigInt(order.fundAmount);
         if (required > raw) {
-          throw new Error(insufficientBalance(spendAsset.symbol, required, raw, spendAsset.decimals));
+          const gap = insufficientBalance(spendAsset.symbol, required, raw, spendAsset.decimals);
+          if (gap) throw new Error(gap);
         }
       }
       let last: unknown;

@@ -210,21 +210,93 @@ function asBaseUnits(raw: string | undefined) {
   return raw && /^\d+$/.test(raw) ? BigInt(raw) : null;
 }
 
-export function quoteAmountIn(quote: QuoteEnvelope | null, exactOutput = false) {
-  const inner = quote?.quote as { amountIn?: string; maxAmountIn?: string } | undefined;
+function humanAmount(value: string | undefined) {
+  if (!value) return "";
+  const cleaned = value.trim();
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) return "";
+  return formatPretty(cleaned);
+}
+
+function compareHuman(left: string, right: string) {
+  const scale = 8n;
+  const toInt = (value: string) => {
+    const cleaned = value.trim();
+    if (!/^\d+(\.\d+)?$/.test(cleaned)) return 0n;
+    const [whole, fraction = ""] = cleaned.split(".");
+    return BigInt(whole) * 10n ** scale + BigInt((fraction.slice(0, 8).padEnd(8, "0") || "0"));
+  };
+  const delta = toInt(left) - toInt(right);
+  return delta > 0n ? 1 : delta < 0n ? -1 : 0;
+}
+
+function scaleCeil(atoms: bigint, fromDecimals: number, toDecimals: number) {
+  if (
+    !Number.isInteger(fromDecimals) ||
+    !Number.isInteger(toDecimals) ||
+    fromDecimals < 0 ||
+    toDecimals < 0 ||
+    fromDecimals > 36 ||
+    toDecimals > 36
+  ) {
+    return atoms;
+  }
+  if (fromDecimals === toDecimals) return atoms;
+  if (fromDecimals < toDecimals) return atoms * 10n ** BigInt(toDecimals - fromDecimals);
+  const divisor = 10n ** BigInt(fromDecimals - toDecimals);
+  return (atoms + divisor - 1n) / divisor;
+}
+
+export type SpendView = { human: string; ceiling: boolean; decimals?: number; atoms: bigint };
+
+/** Debit shown to the user. `maxAmountIn` is only a same-unit slippage ceiling, never a second fee. */
+export function quoteSpend(quote: QuoteEnvelope | null, exactOutput = false, fallbackDecimals?: number): SpendView | null {
+  const inner = quote?.quote as { amountIn?: string; amountInFormatted?: string; maxAmountIn?: string } | undefined;
   const amountIn = asBaseUnits(inner?.amountIn);
   const maxAmountIn = asBaseUnits(inner?.maxAmountIn);
-  if (exactOutput) {
-    if (amountIn != null && maxAmountIn != null) return amountIn > maxAmountIn ? amountIn : maxAmountIn;
-    return maxAmountIn ?? amountIn;
+  const inferred =
+    inferDecimals(inner?.amountIn, inner?.amountInFormatted) ??
+    inferDecimals(inner?.maxAmountIn, inner?.amountInFormatted) ??
+    fallbackDecimals;
+  const formatted = humanAmount(inner?.amountInFormatted);
+  if (amountIn == null && maxAmountIn == null && !formatted) return null;
+  let atoms = amountIn ?? maxAmountIn ?? 0n;
+  let ceiling = false;
+  if (exactOutput && amountIn != null && maxAmountIn != null && maxAmountIn > amountIn && maxAmountIn <= (amountIn * 12n) / 10n) {
+    atoms = maxAmountIn;
+    ceiling = true;
   }
-  return amountIn ?? maxAmountIn;
+  let human = "";
+  if (ceiling && inferred != null) human = formatPretty(formatUnits(atoms.toString(), inferred));
+  else if (formatted) human = formatted;
+  else if (inferred != null) human = formatPretty(formatUnits(atoms.toString(), inferred));
+  if (!human) return null;
+  return { human, ceiling, decimals: inferred, atoms };
+}
+
+export function spendAtoms(spend: SpendView, decimals: number) {
+  try {
+    return BigInt(parseUnits(spend.human, decimals));
+  } catch {
+    return scaleCeil(spend.atoms, spend.decimals ?? decimals, decimals);
+  }
+}
+
+export function quoteAmountIn(quote: QuoteEnvelope | null, exactOutput = false) {
+  const spend = quoteSpend(quote, exactOutput);
+  if (!spend) return null;
+  if (spend.decimals == null) return spend.atoms;
+  return spendAtoms(spend, spend.decimals);
+}
+
+export function amountsShortfall(symbol: string, required: bigint, held: bigint, decimals: number) {
+  const need = formatPretty(formatUnits(required.toString(), decimals));
+  const have = formatPretty(formatUnits(held.toString(), decimals));
+  if (compareHuman(need, have) <= 0) return "";
+  return `Insufficient ${symbol}: quote requires ${need} ${symbol}, pocket holds ${have} ${symbol}`;
 }
 
 export function insufficientBalance(symbol: string, required: bigint, held: bigint, decimals: number) {
-  const need = formatPretty(formatUnits(required.toString(), decimals));
-  const have = formatPretty(formatUnits(held.toString(), decimals));
-  return `Insufficient ${symbol}: quote requires ${need} ${symbol}, pocket holds ${have} ${symbol}`;
+  return amountsShortfall(symbol, required, held, decimals);
 }
 
 export function quoteOf(payload: unknown): QuoteEnvelope | null {

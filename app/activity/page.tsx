@@ -2,10 +2,9 @@
 
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import { createPublicClient, fallback, http, isAddress } from "viem";
-import { bsc } from "viem/chains";
+import { isAddress } from "viem";
 import { useAccount } from "wagmi";
-import { MaskedLink } from "@/components/masked-link";
+import { CashLinkActions } from "@/components/cash-link-actions";
 import { useActivePocket } from "@/components/pocket-mode";
 import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
 import { useDiscreet } from "@/components/discreet";
@@ -18,10 +17,11 @@ import { apiGet, messageFrom } from "@/lib/client/api";
 import { passphraseAccepted } from "@/lib/client/passphrase";
 import { exportLocalVault, listLocalActivity, listLocalContacts, listLocalLinks, peekLocalKey, renameLocalPocket, saveLocalActivity, saveLocalContact, saveLocalLink } from "@/lib/client/localPocket";
 import { buildReceiptPdf, downloadBlob, offerVaultFile, receiptDownloadName, vaultDownloadName } from "@/lib/client/pdf";
+import { readNativeBalance } from "@/lib/client/cashLink";
 import { cashPhase, cashPhaseLabel, type CashPhase } from "@/lib/client/history";
 import { localBackupCopy } from "@/lib/client/pocketSync";
 import { PAYOUT_CHAINS } from "@/lib/client/suite";
-import { ACTIVITY_REFRESH, humanActivityAmount } from "@/lib/client/pocket";
+import { ACTIVITY_REFRESH, humanActivityAmount, requestBalanceRefresh } from "@/lib/client/pocket";
 import { readUnlockSignature } from "@/lib/client/session";
 import { exportVault, importVault, listActivity, listCashLinks, listContacts, saveActivity, saveCashLink, saveContact } from "@/lib/client/vault";
 import { isPocketEnvelope } from "@/lib/client/vaultFile";
@@ -36,6 +36,8 @@ const FINAL_STATUS = new Set(["SUCCESS", "REFUNDED", "FAILED"]);
 function statusTone(status?: string) {
   const value = (status ?? "").toUpperCase();
   if (value === "SUCCESS" || value === "CONFIRMED" || value === "SETTLED") return { label: "Settled", className: "tag text-ok" };
+  if (value === "CANCELLED" || value === "CANCELED") return { label: "Cancelled", className: "tag text-secondary" };
+  if (value === "CLAIMED") return { label: "Claimed", className: "tag text-ok" };
   if (value === "REFUNDED") return { label: "Refunded", className: "tag text-secondary" };
   if (value === "FAILED") return { label: "Failed", className: "tag text-danger" };
   if (!value) return { label: "Recorded", className: "tag text-secondary" };
@@ -62,12 +64,6 @@ function HashCopy({ value }: { value: string }) {
     </button>
   );
 }
-const transport = fallback([
-  http("https://bsc-dataseed.bnbchain.org"),
-  http("https://bsc-dataseed1.defibit.io"),
-  http("https://bsc-dataseed1.ninicoin.io"),
-  http("https://bsc-rpc.publicnode.com"),
-]);
 
 function shownAmount(amount: string) {
   return humanActivityAmount(amount);
@@ -112,6 +108,7 @@ export default function ActivityPage() {
   const [scanOpen, setScanOpen] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [nameDraft, setNameDraft] = useState(pocket.local.name ?? "");
+  const [editingName, setEditingName] = useState(false);
   const discreet = useDiscreet();
   const exportReady = passphraseAccepted(exportPass) && exportPass === exportAgain;
 
@@ -127,6 +124,7 @@ export default function ActivityPage() {
 
   useEffect(() => {
     setNameDraft(pocket.local.name ?? "");
+    setEditingName(false);
   }, [pocket.local.name]);
 
   async function settle(
@@ -180,12 +178,11 @@ export default function ActivityPage() {
       setPhases({});
       return;
     }
-    const client = createPublicClient({ chain: bsc, transport });
     const flags: Record<string, CashPhase> = {};
     await Promise.all(
       holders.map(async (link) => {
         try {
-          const balance = await client.getBalance({ address: link.counterparty as `0x${string}` });
+          const balance = await readNativeBalance(link.counterparty as `0x${string}`);
           flags[link.counterparty!.toLowerCase()] = cashPhase(link.status, balance === 0n);
         } catch {
           flags[link.counterparty!.toLowerCase()] = cashPhase(link.status, false);
@@ -283,6 +280,33 @@ export default function ActivityPage() {
     }
   }
 
+  async function persistCash(next: ActivityRecord) {
+    if (!address) return;
+    const account = address.toLowerCase();
+    if (pocket.mode === "local") {
+      await saveLocalActivity(next);
+      if (next.privateKey) await saveLocalLink(next);
+      setRows(listLocalActivity());
+      setLinks(listLocalLinks());
+    } else {
+      const signature = readUnlockSignature();
+      if (!signature) return;
+      await saveActivity(signature, account, next);
+      if (next.privateKey) await saveCashLink(signature, account, next);
+      setRows(await listActivity(signature, account));
+      setLinks(await listCashLinks(signature, account));
+    }
+    if (next.counterparty) {
+      setPhases((current) => ({ ...current, [next.counterparty!.toLowerCase()]: cashPhase(next.status, false) }));
+    }
+    requestBalanceRefresh();
+  }
+
+  function claimUrl(privateKey?: string) {
+    if (!privateKey || typeof window === "undefined") return "";
+    return `${window.location.origin}/claim#${privateKey}`;
+  }
+
   const pocketAddress = pocket.address ?? pocket.local.address;
   const backup = localBackupCopy(pocket.local);
   const secondary = "h-8 rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-xs hover:bg-[#22262C]";
@@ -349,13 +373,28 @@ export default function ActivityPage() {
                             )
                           ) : null}
                         </div>
+                        {row.kind === "cash" && row.privateKey ? (
+                          <CashLinkActions
+                            url={claimUrl(row.privateKey)}
+                            phase={(row.counterparty && phases[row.counterparty.toLowerCase()]) || cashPhase(row.status, false)}
+                            account={address ?? ""}
+                            onResolved={(result) => {
+                              void persistCash({ ...row, status: result.status, ...(result.txHash ? { txHash: result.txHash } : {}) });
+                            }}
+                          />
+                        ) : null}
+                        {row.txHash ? (
+                          <a className="mt-2 inline-block text-xs text-accent" href={`https://bscscan.com/tx/${row.txHash}`} target="_blank" rel="noreferrer">
+                            View on BscScan
+                          </a>
+                        ) : null}
                       </li>
                     );
                   })}
                 </ul>
-                {links.filter((link) => link.privateKey).map((link) => {
+                {links.filter((link) => link.privateKey && !rows.some((row) => row.id === link.id)).map((link) => {
                   const phase = (link.counterparty && phases[link.counterparty.toLowerCase()]) || cashPhase(link.status, false);
-                  const tone = phase === "failed" ? "text-danger" : phase === "ready" ? "text-ok" : "text-muted";
+                  const tone = phase === "failed" ? "text-danger" : phase === "ready" ? "text-ok" : phase === "cancelled" ? "text-secondary" : "text-muted";
                   return (
                     <div key={link.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3">
                       <div className="flex items-center justify-between gap-2">
@@ -363,22 +402,29 @@ export default function ActivityPage() {
                         <span className={`tag ${tone}`}>{cashPhaseLabel(phase)}</span>
                       </div>
                       {phase === "ready" ? (
-                        <div className="mt-2">
-                          <MaskedLink url={`${typeof window === "undefined" ? "" : window.location.origin}/claim#${link.privateKey}`} />
-                        </div>
+                        <CashLinkActions
+                          url={claimUrl(link.privateKey)}
+                          phase={phase}
+                          account={address ?? ""}
+                          onResolved={(result) => {
+                            void persistCash({ ...link, status: result.status, ...(result.txHash ? { txHash: result.txHash } : {}) });
+                          }}
+                        />
                       ) : (
                         <p className="mt-2 text-sm text-secondary">
                           {phase === "failed"
                             ? "Funding failed. Share stays off for this link."
                             : phase === "claimed"
-                              ? "This link has no BNB left."
-                              : "Funding on BSC... Share stays off until it settles."}
+                              ? "This link was already swept."
+                              : phase === "cancelled"
+                                ? "Cancelled. The BNB was reclaimed to your pocket."
+                                : "Funding on BSC... Share stays off until it settles."}
                         </p>
                       )}
-                      {phase === "ready" || phase === "funding" ? (
-                        <button type="button" className={`mt-2 ${secondary}`} onClick={() => { window.location.href = `/claim#${link.privateKey}`; }}>
-                          Reclaim
-                        </button>
+                      {link.txHash ? (
+                        <a className="mt-2 inline-block text-xs text-accent" href={`https://bscscan.com/tx/${link.txHash}`} target="_blank" rel="noreferrer">
+                          View on BscScan
+                        </a>
                       ) : null}
                     </div>
                   );
@@ -443,20 +489,49 @@ export default function ActivityPage() {
                 </div>
                 {pocket.mode === "local" ? <p className={`text-sm ${backup.tone === "ok" ? "text-ok" : "text-warn"}`}>{backup.text}</p> : null}
                 {pocket.mode === "local" && pocket.local.unlocked ? (
-                  <Field label="Pocket name">
-                    <div className="flex gap-2">
-                      <input id="pocket-name" name="pocketName" maxLength={24} className={inputClass} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} placeholder="Optional, 24 characters" />
-                      <button
-                        type="button"
-                        className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
-                        onClick={() => {
-                          void renameLocalPocket(nameDraft).catch((reason) => setError(messageFrom(reason)));
-                        }}
-                      >
-                        Save
-                      </button>
-                    </div>
-                  </Field>
+                  <div>
+                    <p className="text-sm text-secondary">Pocket name</p>
+                    {editingName ? (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <input id="pocket-name" name="pocketName" maxLength={24} className={inputClass} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} placeholder="Optional, 24 characters" />
+                        <button
+                          type="button"
+                          className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
+                          onClick={() => {
+                            void renameLocalPocket(nameDraft)
+                              .then(() => setEditingName(false))
+                              .catch((reason) => setError(messageFrom(reason)));
+                          }}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
+                          onClick={() => {
+                            setNameDraft(pocket.local.name ?? "");
+                            setEditingName(false);
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : pocket.local.name ? (
+                      <div className="mt-2 flex items-center gap-2">
+                        <span className="text-sm">{pocket.local.name}</span>
+                        <button type="button" className="h-8 rounded-lg border border-white/10 px-2 text-xs hover:bg-[#22262C]" onClick={() => { setNameDraft(pocket.local.name ?? ""); setEditingName(true); }}>
+                          Edit
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="mt-2 flex items-center gap-2">
+                        <span className="text-sm text-muted">Unnamed pocket</span>
+                        <button type="button" className="h-8 rounded-lg border border-white/10 px-2 text-xs hover:bg-[#22262C]" onClick={() => { setNameDraft(""); setEditingName(true); }}>
+                          Add name
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 ) : null}
                 {pocket.mode === "local" ? (
                   <div className="flex flex-wrap gap-2">

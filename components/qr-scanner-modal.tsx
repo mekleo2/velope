@@ -373,7 +373,7 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
               <textarea
                 className="min-h-16 w-full rounded-lg border border-white/10 bg-[#1B1E23] px-3 py-2 text-xs text-fg"
                 value={paste}
-                placeholder="vpsync1:…"
+                placeholder="Paste the full sync code — one or more vpsync1: frames"
                 onChange={(event) => setPaste(event.target.value)}
               />
             </label>

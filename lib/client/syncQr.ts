@@ -3,8 +3,8 @@ import type { ActivityKind, ActivityRecord, ContactRecord } from "@/lib/types";
 /** Optical sync between two unlocked copies of the same pocket. The pocket key never enters the payload. */
 export const SYNC_QR_PREFIX = "vpsync1";
 const SYNC_SALT = "velope:sync-qr:v1";
-const CHUNK_BYTES = 246;
-const FRAME_LIMIT = 360;
+const CHUNK_BYTES = 579;
+const FRAME_LIMIT = 792;
 const MAX_CHUNKS = 64;
 const MAX_JSON = 256 * 1024;
 const MAX_RECORDS = 400;
@@ -107,9 +107,17 @@ function readString(value: unknown, max: number, mode: "required" | "optional" |
   return value;
 }
 
+function activeCashKey(kind: unknown, status: unknown, privateKey: unknown) {
+  if (kind !== "cash" || typeof privateKey !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(privateKey)) return undefined;
+  const name = typeof status === "string" ? status.toUpperCase() : "";
+  if (name === "FAILED" || name === "REFUNDED" || name === "CLAIMED" || name === "CANCELLED" || name === "CANCELED") return undefined;
+  return privateKey;
+}
+
 function readActivity(value: unknown): ActivityRecord {
   if (!value || typeof value !== "object" || Array.isArray(value)) fail("That sync code is not valid.");
   const raw = { ...(value as Record<string, unknown>) };
+  const keptKey = activeCashKey(raw.kind, raw.status, raw.privateKey);
   delete raw.privateKey;
   delete raw.privateKeyHex;
   delete raw.passphrase;
@@ -132,6 +140,7 @@ function readActivity(value: unknown): ActivityRecord {
   if (depositAddress) record.depositAddress = depositAddress;
   if (txHash) record.txHash = txHash;
   if (status) record.status = status;
+  if (keptKey) record.privateKey = keptKey;
   const signedQuote = jsonClone(raw.signedQuote, 32_000);
   const statusPayload = jsonClone(raw.statusPayload, 32_000);
   if (signedQuote && typeof signedQuote === "object") record.signedQuote = signedQuote as ActivityRecord["signedQuote"];
@@ -161,7 +170,7 @@ function containsKeyMaterial(value: unknown, secretHex: string): boolean {
   if (Array.isArray(value)) return value.some((item) => containsKeyMaterial(item, secretHex));
   if (value && typeof value === "object") {
     return Object.entries(value as Record<string, unknown>).some(([key, item]) => {
-      if (key === "privateKey" || key === "privateKeyHex" || key === "passphrase" || key === "recoveryKey") return true;
+      if (key === "privateKeyHex" || key === "passphrase" || key === "recoveryKey") return true;
       return containsKeyMaterial(item, secretHex);
     });
   }
@@ -316,63 +325,58 @@ function compactMemo(memo: string) {
   return text.length > 280 ? text.slice(0, 280) : text;
 }
 
-function packId(value: string) {
-  const body = value.startsWith("0x") || value.startsWith("0X") ? value.slice(2) : "";
-  if (!body || body.length < 32 || body.length % 2 !== 0 || body.length > 64 || !/^[0-9a-fA-F]+$/.test(body)) return value;
-  const bytes = new Uint8Array(body.length / 2);
-  for (let index = 0; index < bytes.length; index += 1) bytes[index] = Number.parseInt(body.slice(index * 2, index * 2 + 2), 16);
-  return `~${bytesToB64Url(bytes)}`;
-}
-
 function unpackId(value: unknown) {
   if (typeof value !== "string" || !value.startsWith("~")) return value;
   const bytes = b64UrlToBytes(value.slice(1));
   return `0x${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-function compactActivity(record: ActivityRecord) {
-  const memo = compactMemo(record.memo);
-  const fields = [
-    record.id,
-    record.kind,
-    record.createdAt,
-    record.amount,
-    record.symbol,
-    record.assetId,
-    memo,
-    record.counterparty ? packId(record.counterparty) : "",
-    record.depositAddress ? packId(record.depositAddress) : "",
-    record.txHash ? packId(record.txHash) : "",
-    record.status ?? "",
-  ];
-  while (fields.length > 6 && fields[fields.length - 1] === "") fields.pop();
-  return fields;
+const KIND_FROM: Record<string, ActivityKind> = { s: "shield", t: "topup", w: "swap", p: "payout", r: "receive", c: "cash" };
+const STATUS_FROM: Record<string, string> = {
+  S: "SUCCESS",
+  F: "FAILED",
+  R: "REFUNDED",
+  P: "PROCESSING",
+  D: "PENDING_DEPOSIT",
+  K: "KNOWN_DEPOSIT_TX",
+  C: "CLAIMED",
+  X: "CANCELLED",
+};
+
+function unpackTime(value: unknown) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const ms = value < 1e12 ? Math.round(value * 1000) : Math.round(value);
+    return new Date(ms).toISOString();
+  }
+  return typeof value === "string" ? value : "";
 }
 
-function compactContact(contact: ContactRecord) {
-  const fields = [contact.id, contact.label, contact.address, contact.chain, contact.note];
-  while (fields.length > 4 && fields[fields.length - 1] === "") fields.pop();
-  return fields;
-}
-
-function compactSyncPayload(payload: SyncPayloadV1) {
-  return {
-    v: 1 as const,
-    a: payload.address,
-    t: payload.exportedAt,
-    x: payload.transactions.map(compactActivity),
-    c: payload.contacts.map(compactContact),
-    ...(payload.links?.length ? { l: payload.links.map(compactActivity) } : {}),
-    ...(payload.name ? { p: payload.name } : {}),
-    ...(payload.lastBackedUpHash ? { h: payload.lastBackedUpHash } : {}),
-    ...(payload.lastBackedUpVersion === 3 ? { n: 3 as const } : {}),
-    ...(payload.backupConfirmed ? { b: true as const } : {}),
-  };
-}
-
-function expandActivity(value: unknown) {
+function expandActivity(value: unknown, dict?: string[]) {
   if (Array.isArray(value)) {
     const raw = value as unknown[];
+    if (dict) {
+      const kindCode = typeof raw[1] === "string" ? raw[1] : "";
+      const asset = typeof raw[5] === "number" ? dict[raw[5]] : typeof raw[5] === "string" ? raw[5] : "";
+      const counterparty = unpackId(raw[7]);
+      const depositAddress = unpackId(raw[8]);
+      const txHash = unpackId(raw[9]);
+      const statusCode = typeof raw[10] === "string" ? raw[10] : "";
+      const key = unpackId(raw[11]);
+      return {
+        id: raw[0],
+        kind: KIND_FROM[kindCode] ?? kindCode,
+        createdAt: unpackTime(raw[2]),
+        amount: raw[3],
+        symbol: raw[4],
+        assetId: asset,
+        memo: typeof raw[6] === "string" ? raw[6] : "",
+        ...(typeof counterparty === "string" && counterparty ? { counterparty } : {}),
+        ...(typeof depositAddress === "string" && depositAddress ? { depositAddress } : {}),
+        ...(typeof txHash === "string" && txHash ? { txHash } : {}),
+        ...(statusCode ? { status: STATUS_FROM[statusCode] ?? statusCode } : {}),
+        ...(typeof key === "string" && /^0x[0-9a-fA-F]{64}$/.test(key) ? { privateKey: key } : {}),
+      };
+    }
     const counterparty = unpackId(raw[7]);
     const depositAddress = unpackId(raw[8]);
     const txHash = unpackId(raw[9]);
@@ -410,10 +414,11 @@ function expandActivity(value: unknown) {
 
 function expandContact(value: unknown) {
   if (Array.isArray(value)) {
+    const address = unpackId(value[2]);
     return {
       id: value[0],
       label: value[1],
-      address: value[2],
+      address: typeof address === "string" ? address : value[2],
       chain: value[3],
       note: typeof value[4] === "string" ? value[4] : "",
     };
@@ -433,19 +438,278 @@ function expandContact(value: unknown) {
 export function expandSyncPayload(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   const raw = input as Record<string, unknown>;
+  if ((raw.v === 1 || raw.v === 2) && !Array.isArray(raw.transactions) && (Array.isArray(raw.x) || typeof raw.a === "string")) {
+    const dict = raw.v === 2 && Array.isArray(raw.d) ? raw.d.filter((item): item is string => typeof item === "string") : undefined;
+    const useDict = raw.v === 2 ? dict ?? [] : undefined;
+    return {
+      v: 1,
+      address: raw.a,
+      exportedAt: raw.t,
+      transactions: Array.isArray(raw.x) ? raw.x.map((item) => expandActivity(item, useDict)) : [],
+      contacts: Array.isArray(raw.c) ? raw.c.map(expandContact) : [],
+      ...(Array.isArray(raw.l) ? { links: raw.l.map((item) => expandActivity(item, useDict)) } : {}),
+      ...(typeof raw.p === "string" ? { name: raw.p } : {}),
+      lastBackedUpHash: typeof raw.h === "string" ? raw.h : null,
+      lastBackedUpVersion: raw.n ?? null,
+      ...(raw.b === true ? { backupConfirmed: true } : {}),
+    };
+  }
   if (raw.v !== 1 || Array.isArray(raw.transactions) || typeof raw.address === "string") return input;
-  if (!Array.isArray(raw.x) && typeof raw.a !== "string") return input;
+  return input;
+}
+
+class ByteWriter {
+  private parts: number[] = [];
+
+  u8(value: number) {
+    this.parts.push(value & 255);
+  }
+
+  u16(value: number) {
+    this.u8(value);
+    this.u8(value >> 8);
+  }
+
+  u64(value: number) {
+    let rest = BigInt(Math.trunc(value));
+    for (let index = 0; index < 8; index += 1) {
+      this.u8(Number(rest & 255n));
+      rest >>= 8n;
+    }
+  }
+
+  bytes(value: Uint8Array) {
+    for (const byte of value) this.u8(byte);
+  }
+
+  str(value: string) {
+    const bytes = textEncoder.encode(value);
+    if (bytes.length > 255) fail("This pocket has too much history for a sync code. Export a .vpvault file instead.");
+    this.u8(bytes.length);
+    this.bytes(bytes);
+  }
+
+  finish() {
+    return Uint8Array.from(this.parts);
+  }
+}
+
+class ByteReader {
+  private index = 0;
+
+  constructor(private readonly bytes: Uint8Array) {}
+
+  u8() {
+    if (this.index >= this.bytes.length) fail("That sync code could not be opened. Both devices need the same unlocked pocket.");
+    const value = this.bytes[this.index];
+    this.index += 1;
+    return value;
+  }
+
+  u16() {
+    return this.u8() | (this.u8() << 8);
+  }
+
+  u64() {
+    let value = 0n;
+    for (let index = 0; index < 8; index += 1) value |= BigInt(this.u8()) << BigInt(index * 8);
+    const number = Number(value);
+    if (!Number.isSafeInteger(number)) fail("That sync code could not be opened. Both devices need the same unlocked pocket.");
+    return number;
+  }
+
+  bytesOf(length: number) {
+    if (this.index + length > this.bytes.length) fail("That sync code could not be opened. Both devices need the same unlocked pocket.");
+    const slice = this.bytes.subarray(this.index, this.index + length);
+    this.index += length;
+    return slice;
+  }
+
+  str() {
+    return textDecoder.decode(this.bytesOf(this.u8()));
+  }
+}
+
+const KIND_ORDER: ActivityKind[] = ["shield", "topup", "swap", "payout", "receive", "cash"];
+const STATUS_ORDER = ["SUCCESS", "FAILED", "REFUNDED", "PROCESSING", "PENDING_DEPOSIT", "KNOWN_DEPOSIT_TX", "CLAIMED", "CANCELLED", "CANCELED"];
+
+function fixedHex(value: string, size: number, bare = false) {
+  const prefixed = value.startsWith("0x") || value.startsWith("0X");
+  const body = prefixed ? value.slice(2) : bare ? value : "";
+  if (body.length !== size * 2 || !/^[0-9a-fA-F]+$/.test(body)) return null;
+  const bytes = new Uint8Array(size);
+  for (let index = 0; index < size; index += 1) bytes[index] = Number.parseInt(body.slice(index * 2, index * 2 + 2), 16);
+  return bytes;
+}
+
+function hexOf(bytes: Uint8Array) {
+  return `0x${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function writeHexOrString(writer: ByteWriter, value: string, size: number) {
+  const raw = fixedHex(value, size);
+  if (raw) {
+    writer.u8(0);
+    writer.bytes(raw);
+    return;
+  }
+  writer.u8(1);
+  writer.str(value);
+}
+
+function readHexOrString(reader: ByteReader, size: number) {
+  const kind = reader.u8();
+  if (kind === 0) return hexOf(reader.bytesOf(size));
+  if (kind === 1) return reader.str();
+  fail("That sync code could not be opened. Both devices need the same unlocked pocket.");
+}
+
+function writeRecord(writer: ByteWriter, record: ActivityRecord, assetIndex: (value: string) => number) {
+  writer.str(record.id);
+  const kindIndex = KIND_ORDER.indexOf(record.kind);
+  if (kindIndex >= 0) writer.u8(kindIndex);
+  else {
+    writer.u8(255);
+    writer.str(record.kind);
+  }
+  const ms = Date.parse(record.createdAt);
+  if (Number.isFinite(ms) && new Date(ms).toISOString() === record.createdAt) {
+    writer.u8(0);
+    writer.u64(ms);
+  } else {
+    writer.u8(1);
+    writer.str(record.createdAt);
+  }
+  writer.str(record.amount);
+  writer.str(record.symbol);
+  writer.u8(assetIndex(record.assetId));
+  writer.str(compactMemo(record.memo));
+  let flags = 0;
+  if (record.counterparty) flags |= 1;
+  if (record.depositAddress) flags |= 2;
+  if (record.txHash) flags |= 4;
+  if (record.status) flags |= 8;
+  if (record.privateKey) flags |= 16;
+  writer.u8(flags);
+  if (record.counterparty) writeHexOrString(writer, record.counterparty, 20);
+  if (record.depositAddress) writeHexOrString(writer, record.depositAddress, 20);
+  if (record.txHash) writeHexOrString(writer, record.txHash, 32);
+  if (record.status) {
+    const statusIndex = STATUS_ORDER.indexOf(record.status);
+    if (statusIndex >= 0) writer.u8(statusIndex);
+    else {
+      writer.u8(255);
+      writer.str(record.status);
+    }
+  }
+  if (record.privateKey) writeHexOrString(writer, record.privateKey, 32);
+}
+
+function readRecord(reader: ByteReader, dict: string[]) {
+  const id = reader.str();
+  const kindCode = reader.u8();
+  const kindName = kindCode === 255 ? reader.str() : KIND_ORDER[kindCode];
+  if (!kindName || !KINDS.has(kindName as ActivityKind)) fail("That sync code could not be opened. Both devices need the same unlocked pocket.");
+  const kind = kindName as ActivityKind;
+  const timeCode = reader.u8();
+  const createdAt = timeCode === 0 ? new Date(reader.u64()).toISOString() : timeCode === 1 ? reader.str() : "";
+  if (!createdAt) fail("That sync code could not be opened. Both devices need the same unlocked pocket.");
+  const amount = reader.str();
+  const symbol = reader.str();
+  const assetId = dict[reader.u8()];
+  if (!assetId) fail("That sync code could not be opened. Both devices need the same unlocked pocket.");
+  const memo = reader.str();
+  const flags = reader.u8();
+  const record: ActivityRecord = { id, kind, createdAt, memo, amount, symbol, assetId };
+  if (flags & 1) record.counterparty = readHexOrString(reader, 20);
+  if (flags & 2) record.depositAddress = readHexOrString(reader, 20);
+  if (flags & 4) record.txHash = readHexOrString(reader, 32);
+  if (flags & 8) {
+    const statusCode = reader.u8();
+    record.status = statusCode === 255 ? reader.str() : STATUS_ORDER[statusCode];
+    if (!record.status) fail("That sync code could not be opened. Both devices need the same unlocked pocket.");
+  }
+  if (flags & 16) record.privateKey = readHexOrString(reader, 32);
+  return record;
+}
+
+function packSyncBinary(payload: SyncPayloadV1) {
+  const dict: string[] = [];
+  const assetIndex = (value: string) => {
+    const index = dict.indexOf(value);
+    if (index >= 0) return index;
+    if (dict.length >= 255) fail("This pocket has too much history for a sync code. Export a .vpvault file instead.");
+    dict.push(value);
+    return dict.length - 1;
+  };
+  for (const record of payload.transactions) assetIndex(record.assetId);
+  for (const record of payload.links ?? []) assetIndex(record.assetId);
+  const writer = new ByteWriter();
+  writer.u8(3);
+  const address = fixedHex(payload.address, 20);
+  if (!address) fail("That sync code is not valid.");
+  writer.bytes(address);
+  writer.u64(payload.exportedAt);
+  let header = 0;
+  if (payload.name) header |= 1;
+  if (payload.backupConfirmed) header |= 2;
+  if (payload.lastBackedUpHash) header |= 4;
+  if (payload.lastBackedUpVersion === 3) header |= 8;
+  writer.u8(header);
+  if (payload.name) writer.str(payload.name);
+  if (payload.lastBackedUpHash) {
+    const hash = fixedHex(payload.lastBackedUpHash, 32, true);
+    if (!hash) fail("That sync code is not valid.");
+    writer.bytes(hash);
+  }
+  writer.u8(dict.length);
+  for (const asset of dict) writer.str(asset);
+  writer.u16(payload.transactions.length);
+  for (const record of payload.transactions) writeRecord(writer, record, assetIndex);
+  writer.u16(payload.contacts.length);
+  for (const contact of payload.contacts) {
+    writer.str(contact.id);
+    writer.str(contact.label);
+    writeHexOrString(writer, contact.address, 20);
+    writer.str(contact.chain);
+    writer.str(contact.note);
+  }
+  const links = payload.links ?? [];
+  writer.u16(links.length);
+  for (const record of links) writeRecord(writer, record, assetIndex);
+  return writer.finish();
+}
+
+function unpackSyncBinary(bytes: Uint8Array) {
+  const reader = new ByteReader(bytes);
+  if (reader.u8() !== 3) fail("That sync code could not be opened. Both devices need the same unlocked pocket.");
+  const address = hexOf(reader.bytesOf(20));
+  const exportedAt = reader.u64();
+  const header = reader.u8();
+  const name = header & 1 ? reader.str() : undefined;
+  const lastBackedUpHash = header & 4 ? hexOf(reader.bytesOf(32)).slice(2) : null;
+  const lastBackedUpVersion = header & 8 ? 3 : null;
+  const dict = Array.from({ length: reader.u8() }, () => reader.str());
+  const transactions = Array.from({ length: reader.u16() }, () => readRecord(reader, dict));
+  const contacts = Array.from({ length: reader.u16() }, () => ({
+    id: reader.str(),
+    label: reader.str(),
+    address: readHexOrString(reader, 20),
+    chain: reader.str(),
+    note: reader.str(),
+  }));
+  const links = Array.from({ length: reader.u16() }, () => readRecord(reader, dict));
   return {
-    v: 1,
-    address: raw.a,
-    exportedAt: raw.t,
-    transactions: Array.isArray(raw.x) ? raw.x.map(expandActivity) : [],
-    contacts: Array.isArray(raw.c) ? raw.c.map(expandContact) : [],
-    ...(Array.isArray(raw.l) ? { links: raw.l.map(expandActivity) } : {}),
-    ...(typeof raw.p === "string" ? { name: raw.p } : {}),
-    lastBackedUpHash: typeof raw.h === "string" ? raw.h : null,
-    lastBackedUpVersion: raw.n ?? null,
-    ...(raw.b === true ? { backupConfirmed: true } : {}),
+    v: 1 as const,
+    address,
+    exportedAt,
+    transactions,
+    contacts,
+    ...(links.length ? { links } : {}),
+    ...(name ? { name } : {}),
+    lastBackedUpHash,
+    lastBackedUpVersion,
+    ...(header & 2 ? { backupConfirmed: true as const } : {}),
   };
 }
 
@@ -455,9 +719,8 @@ export async function encodeSyncQr(payload: SyncPayloadV1, privateKeyHex: string
   const clean = sanitizeSyncPayload(payload);
   const secretHex = (privateKeyHex.startsWith("0x") || privateKeyHex.startsWith("0X") ? privateKeyHex.slice(2) : privateKeyHex).toLowerCase();
   if (containsKeyMaterial(clean, secretHex)) fail("Sync code refused to include key material.");
-  const json = JSON.stringify(compactSyncPayload(clean));
-  if (json.length > MAX_JSON) fail("This pocket has too much history for a sync code. Export a .vpvault file instead.");
-  const plain = exactBytes(textEncoder.encode(json));
+  const plain = packSyncBinary(clean);
+  if (plain.byteLength > MAX_JSON) fail("This pocket has too much history for a sync code. Export a .vpvault file instead.");
   let body = plain;
   let flags = 0;
   try {
@@ -488,6 +751,37 @@ export async function encodeSyncQr(payload: SyncPayloadV1, privateKeyHex: string
   return parts.map((part, index) => `${SYNC_QR_PREFIX}:${session}.${index}.${parts.length}.${bytesToB64Url(part)}`);
 }
 
+async function largestFit(limit: number, run: (count: number) => Promise<string[]>) {
+  let lo = 0;
+  let hi = limit;
+  let best = 0;
+  let frames: string[] = [];
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const got = await run(mid);
+    if (got.length <= 1) {
+      best = mid;
+      frames = got;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return { best, frames };
+}
+
+export async function planSyncQr(payload: SyncPayloadV1, privateKeyHex: string) {
+  const full = await encodeSyncQr(payload, privateKeyHex);
+  if (full.length <= 1) return { recent: full, full, shown: payload.transactions.length };
+  const txs = [...payload.transactions].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
+  const links = [...(payload.links ?? [])].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
+  const linksFit = await largestFit(links.length, (count) =>
+    encodeSyncQr({ ...payload, transactions: [], links: links.slice(0, count) }, privateKeyHex),
+  );
+  const recentFit = await largestFit(txs.length, (count) =>
+    encodeSyncQr({ ...payload, transactions: txs.slice(0, count), links: links.slice(0, linksFit.best) }, privateKeyHex),
+  );
+  return { recent: recentFit.frames.length ? recentFit.frames : linksFit.frames, full, shown: recentFit.best };
+}
+
 export async function openSyncPackage(packed: Uint8Array, privateKeyHex: string, address: string): Promise<SyncPayloadV1> {
   if (packed.byteLength < 1 + 12 + 16) fail("That sync code could not be read.");
   const flags = packed[0];
@@ -512,12 +806,16 @@ export async function openSyncPackage(packed: Uint8Array, privateKeyHex: string,
   const jsonBytes = flags & 1 ? await inflateLimited(plain, MAX_JSON) : plain;
   if (jsonBytes.byteLength > MAX_JSON) fail("This sync code is too large.");
   let parsed: unknown;
-  try {
-    parsed = JSON.parse(textDecoder.decode(jsonBytes));
-  } catch {
-    fail("That sync code could not be opened. Both devices need the same unlocked pocket.");
+  if (jsonBytes[0] === 3) parsed = unpackSyncBinary(jsonBytes);
+  else {
+    try {
+      parsed = expandSyncPayload(JSON.parse(textDecoder.decode(jsonBytes)));
+    } catch (reason) {
+      if (reason instanceof SyncQrError) throw reason;
+      fail("That sync code could not be opened. Both devices need the same unlocked pocket.");
+    }
   }
-  const payload = sanitizeSyncPayload(expandSyncPayload(parsed));
+  const payload = sanitizeSyncPayload(parsed);
   if (payload.address !== normalized) fail("This sync code is for a different pocket.");
   return payload;
 }

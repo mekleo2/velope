@@ -78,11 +78,20 @@ function chainAddressOk(address: string, chain: string) {
   return false;
 }
 
-function amountIssue(amount: string) {
+export function normalizeAmount(amount: string) {
   const cleaned = amount.trim().replace(/^\./, "0.");
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) return cleaned;
+  const [whole, fraction] = cleaned.split(".");
+  const body = whole.replace(/^0+(?=\d)/, "") || "0";
+  return fraction === undefined ? body : `${body}.${fraction}`;
+}
+
+function amountIssue(amount: string) {
+  const cleaned = normalizeAmount(amount);
   if (!cleaned) return "amount must be greater than 0";
   if (!/^\d+(\.\d+)?$/.test(cleaned)) return "invalid number";
-  if (!/^(?:[1-9]\d*|0\.\d*[1-9]\d*)$/.test(cleaned)) return "amount must be greater than 0";
+  const [whole, fraction = ""] = cleaned.split(".");
+  if (BigInt(whole) === 0n && /^0*$/.test(fraction)) return "amount must be greater than 0";
   return "";
 }
 
@@ -105,10 +114,10 @@ export function parseCsv(text: string, chain = "bsc") {
   const rows: Array<{ address: string; amount: string; memo: string; state: string }> = [];
   const label = chainLabel(chain);
   let headerSkipped = false;
-  text.split(/\r?\n/).forEach((raw, index) => {
+  text.replace(/^\uFEFF/, "").split(/\r?\n/).forEach((raw, index) => {
     const lineNo = index + 1;
     const line = raw.trim();
-    if (!line) return;
+    if (!line || /^,+$/.test(line)) return;
     if (!headerSkipped && /^"?address\b/i.test(line)) {
       headerSkipped = true;
       return;
@@ -119,16 +128,19 @@ export function parseCsv(text: string, chain = "bsc") {
       issues.push(`Row ${lineNo}: unclosed quote`);
       return;
     }
-    if (parsed.fields.length < 2 || parsed.fields.length > 3) {
+    let fields = parsed.fields;
+    while (fields.length > 2 && fields[fields.length - 1] === "") fields = fields.slice(0, -1);
+    if (fields.length < 2 || fields.length > 3) {
       issues.push(`Row ${lineNo}: expected address,amount[,memo]`);
       return;
     }
-    const [address, amount, memo = ""] = parsed.fields;
+    const [address, amountRaw, memo = ""] = fields;
+    const amount = normalizeAmount(amountRaw);
     if (!chainAddressOk(address, chain)) issues.push(`Row ${lineNo}: invalid ${label} address`);
     const amountProblem = amountIssue(amount);
     if (amountProblem) issues.push(`Row ${lineNo}: ${amountProblem}`);
     if (!issues.some((issue) => issue.startsWith(`Row ${lineNo}:`))) {
-      rows.push({ address, amount: amount.trim().replace(/^\./, "0."), memo, state: "" });
+      rows.push({ address, amount, memo, state: "" });
     }
   });
   if (issues.length) throw new Error(issues.join("\n"));
@@ -165,7 +177,8 @@ export function feeLine() {
 
 function feeAmount(raw: string | undefined, decimals: number | undefined, symbol: string) {
   if (!raw || !/^\d+$/.test(raw) || decimals == null || raw === "0") return "";
-  return `${formatPretty(formatUnits(raw, decimals))} ${symbol}`.trim();
+  const pretty = formatPretty(formatUnits(raw, decimals));
+  return symbol ? `${pretty}\u00a0${symbol}` : pretty;
 }
 
 export function feeSummary(

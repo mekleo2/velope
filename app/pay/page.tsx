@@ -29,9 +29,12 @@ import {
   quoteAmountIn,
   quoteDecimals,
   quoteOf,
+  quoteSpend,
   requestBalanceRefresh,
   signIntent,
   spendableBalances,
+  spendAtoms,
+  amountsShortfall,
   BALANCE_REFRESH,
   type PocketBalance,
 } from "@/lib/client/pocket";
@@ -263,6 +266,7 @@ function PayoutScreen() {
   const [freshKeyShown, setFreshKeyShown] = useState(false);
   const [reviewKind, setReviewKind] = useState<"send" | "batch" | "cash">("send");
   const [shortfall, setShortfall] = useState("");
+  const [csvFault, setCsvFault] = useState("");
   const [quoting, setQuoting] = useState(false);
   const [progress, setProgress] = useState("");
   const appliedRequest = useRef("");
@@ -456,23 +460,21 @@ function PayoutScreen() {
   function quotedShortfall(quoted: Job[]) {
     const totals = new Map<string, bigint>();
     for (const job of quoted) {
-      const need = quoteAmountIn(job.envelope ?? null, job.swapType === "EXACT_OUTPUT");
-      if (need == null) throw new Error("Verified quote did not include an input amount.");
-      totals.set(job.origin, (totals.get(job.origin) ?? 0n) + need);
+      const spend = quoteSpend(job.envelope ?? null, job.swapType === "EXACT_OUTPUT");
+      if (!spend) throw new Error("Verified quote did not include an input amount.");
+      const held = balances.find((row) => row.assetId === job.origin);
+      const token = tokens.find((item) => item.assetId === job.origin);
+      const decimals = held?.decimals ?? token?.decimals ?? spend.decimals ?? 18;
+      totals.set(job.origin, (totals.get(job.origin) ?? 0n) + spendAtoms(spend, decimals));
     }
     const lines: string[] = [];
     for (const [assetId, required] of totals) {
       const held = balances.find((row) => row.assetId === assetId);
       const token = tokens.find((item) => item.assetId === assetId);
       const raw = held && /^\d+$/.test(held.raw) ? BigInt(held.raw) : 0n;
-      const displayDecimals = quoteDecimals(
-        quoted.find((job) => job.origin === assetId)?.envelope ?? null,
-        "in",
-        held?.decimals ?? token?.decimals ?? 18,
-      );
-      if (required > raw) {
-        lines.push(insufficientBalance(held?.symbol || token?.symbol || "asset", required, raw, displayDecimals ?? 18));
-      }
+      const decimals = held?.decimals ?? token?.decimals ?? 18;
+      const gap = amountsShortfall(held?.symbol || token?.symbol || "asset", required, raw, decimals);
+      if (gap) lines.push(gap);
     }
     return lines.join("\n");
   }
@@ -548,7 +550,10 @@ function PayoutScreen() {
       }
       if (!exact && from) {
         const typed = built.reduce((sum, job) => (job.swapType === "EXACT_INPUT" && job.origin === from.assetId ? sum + BigInt(job.amount) : sum), 0n);
-        if (typed > BigInt(from.raw)) throw new Error(insufficientBalance(from.symbol, typed, BigInt(from.raw), from.decimals));
+        if (typed > BigInt(from.raw)) {
+          const gap = insufficientBalance(from.symbol, typed, BigInt(from.raw), from.decimals);
+          if (gap) throw new Error(gap);
+        }
       }
       setReviewKind(payTab === "batch" ? "batch" : "send");
       await prepare(built);
@@ -638,6 +643,7 @@ function PayoutScreen() {
     setSplitOn(false);
     setWeights(defaultWeights(3));
     setCsv("");
+    setCsvFault("");
     setCashAmount("");
     clearEphemeral();
     router.replace("/pay", { scroll: false });
@@ -666,6 +672,7 @@ function PayoutScreen() {
       const session = await ensureSession(account);
       if (!session) throw new Error("Unlock the pocket first.");
       let fundedLink = "";
+      let cashRecordId = "";
       let revealed: EphemeralKey | null = null;
       let sentPhase: SentPayment["phase"] = "sent";
       let detail = "";
@@ -688,8 +695,9 @@ function PayoutScreen() {
         const cash = Boolean(job.privateKey) && heldKey(job.payoutTo, "cash-link") === job.privateKey;
         const fresh = Boolean(job.privateKey) && heldKey(job.payoutTo, "fresh-wallet") === job.privateKey;
         const name = (payload?.status ?? "").toUpperCase();
+        const recordId = crypto.randomUUID();
         const record = {
-          id: crypto.randomUUID(),
+          id: recordId,
           kind: cash ? ("cash" as const) : ("payout" as const),
           createdAt: new Date().toISOString(),
           memo: job.memo,
@@ -708,6 +716,7 @@ function PayoutScreen() {
         if (cash) {
           if (name === "SUCCESS" && job.privateKey) {
             fundedLink = `${window.location.origin}/claim#${job.privateKey}`;
+            cashRecordId = recordId;
             sentPhase = "ready";
             detail = "Settled on BSC. The claim link is ready.";
           } else if (name === "FAILED" || name === "REFUNDED") {
@@ -724,6 +733,7 @@ function PayoutScreen() {
       if (fundedLink) {
         setClaimUrl(fundedLink);
         summary.claimUrl = fundedLink;
+        summary.recordId = cashRecordId;
       }
       if (revealed) setFreshCredentials(revealed);
       summary.phase = sentPhase;
@@ -746,7 +756,7 @@ function PayoutScreen() {
   const modeName = payTab === "batch" ? "Batch" : payTab === "cash" ? "BNB Cash Link" : "Send";
   const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
   const choice = (active: boolean) => `h-8 rounded-lg border px-2.5 text-xs ${active ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`;
-  const batchIssues = payTab === "batch" ? payoutIssues(rows, chain) : [];
+  const batchIssues = payTab === "batch" && !csvFault ? payoutIssues(rows, chain) : [];
   const batchDirty = rows.some((row) => row.address.trim() || row.amount.trim() || row.memo.trim());
   const summaryAmount = (() => {
     if (payTab === "cash") return cashAmount ? `${cashAmount.trim().replace(/^\./, "0.")} BNB` : "";
@@ -802,15 +812,27 @@ function PayoutScreen() {
       })()
     : null;
 
+  function clearCsv() {
+    setCsv("");
+    setCsvFault("");
+    setRows([empty()]);
+    setError("");
+  }
+
   function ingestCsv(text: string) {
     setCsv(text);
     try {
       const next = parseCsv(text, chain);
       clearEphemeral();
       setRows(next);
+      setCsvFault("");
       setError("");
     } catch (reason) {
-      setError(messageFrom(reason));
+      const message = messageFrom(reason);
+      setCsvFault(message);
+      setRows([empty()]);
+      clearEphemeral();
+      setError(message);
     }
   }
 
@@ -1066,22 +1088,32 @@ function PayoutScreen() {
                   <label className="inline-flex h-10 cursor-pointer items-center rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-sm hover:bg-[#22262C]">
                     Upload CSV
                     <input id="pay-csv-file" name="csvFile" className="sr-only" type="file" accept=".csv,text/csv" onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.target.value = "";
+                      const input = event.currentTarget;
+                      const file = input.files?.[0];
                       if (!file) return;
-                      void file.text().then((text) => ingestCsv(text));
+                      void file.text().then((text) => ingestCsv(text)).finally(() => {
+                        input.value = "";
+                      });
                     }} />
                   </label>
                   <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm disabled:cursor-not-allowed disabled:border-white/10 disabled:text-muted" disabled={!csv.trim()} onClick={() => ingestCsv(csv)}>
                     Use CSV
                   </button>
                 </div>
-                {batchDirty && batchIssues.length ? (
+                {csvFault ? (
+                  <div className="grid gap-2">
+                    {csvFault.split("\n").filter(Boolean).map((issue) => <Notice key={issue} tone="danger">{issue}</Notice>)}
+                    <p className="text-sm text-secondary">This CSV has errors. Fix it and choose Use CSV, or clear it before reviewing.</p>
+                    <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={clearCsv}>
+                      Clear CSV
+                    </button>
+                  </div>
+                ) : batchDirty && batchIssues.length ? (
                   <div className="grid gap-1">
                     {batchIssues.map((issue) => <Notice key={issue} tone="danger">{issue}</Notice>)}
                   </div>
                 ) : null}
-                <Primary disabled={!address || busy || batchIssues.length > 0} onClick={review}>Review batch payout</Primary>
+                <Primary disabled={!address || busy || Boolean(csvFault) || batchIssues.length > 0} onClick={review}>Review batch payout</Primary>
               </div>
             ) : null}
             {payTab === "cash" ? (
@@ -1166,6 +1198,36 @@ function PayoutScreen() {
           signDisabled={Boolean(shortfall)}
           quoting={quoting && !jobs}
           progress={progress}
+          account={address ?? ""}
+          onCashResolved={(result) => {
+            setSentPayment((current) => {
+              if (!current) return current;
+              const next = {
+                ...current,
+                phase: result.status === "CANCELLED" ? ("cancelled" as const) : ("claimed" as const),
+                detail: result.note,
+                txHash: result.txHash ?? current.txHash,
+              };
+              leftoverSent = next;
+              return next;
+            });
+            const id = sentPayment?.recordId;
+            const key = sentPayment?.claimUrl?.split("#")[1];
+            if (!address) return;
+            const account = address.toLowerCase();
+            void (async () => {
+              const signature = mode === "external" ? readUnlockSignature() : null;
+              const existing = mode === "local"
+                ? listLocalActivity()
+                : signature
+                  ? await listActivity(signature, account)
+                  : [];
+              const current = existing.find((row) => row.id === id) ?? existing.find((row) => key && row.privateKey === key);
+              if (!current) return;
+              await saveActiveRecord(mode, account, { ...current, status: result.status, ...(result.txHash ? { txHash: result.txHash } : {}) });
+              requestBalanceRefresh();
+            })();
+          }}
           onCancel={() => {
             clearEphemeral();
             setJobs(null);

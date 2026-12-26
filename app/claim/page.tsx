@@ -1,20 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createPublicClient, createWalletClient, fallback, http, isAddress } from "viem";
+import { isAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { bsc } from "viem/chains";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiPost, messageFrom } from "@/lib/client/api";
+import { sweepNativeBnb } from "@/lib/client/cashLink";
 import { formatDisplay } from "@/lib/client/pocket";
 import { formatWalletError } from "@/lib/client/wallet-error";
-
-const transport = fallback([
-  http("https://bsc-dataseed.bnbchain.org"),
-  http("https://bsc-dataseed1.defibit.io"),
-  http("https://bsc-dataseed1.ninicoin.io"),
-  http("https://bsc-rpc.publicnode.com"),
-]);
 
 function claimError(reason: unknown) {
   const raw = formatWalletError(reason);
@@ -95,38 +88,15 @@ export default function ClaimPage() {
     setError("");
     setNote("");
     try {
-      const account = privateKeyToAccount(key as `0x${string}`);
-      const client = createPublicClient({ chain: bsc, transport });
-      const balance = await client.getBalance({ address: account.address });
-      setBalance(balance.toString());
-      if (balance === 0n) {
-        setNote(EMPTY_COPY);
+      const destination = to.trim() as `0x${string}`;
+      const sent = await sweepNativeBnb(key as `0x${string}`, destination);
+      setBalance(sent.balance.toString());
+      if (!sent.ok) {
+        if (sent.reason === "empty") setNote(EMPTY_COPY);
+        else setError("Not enough BNB in this cash link to cover BSC network gas.");
         return;
       }
-      const rawGasPrice = await client.getGasPrice();
-      const bufferedPrice = (rawGasPrice * 120n) / 100n;
-      const gasPrice = bufferedPrice > 1_000_000_000n ? bufferedPrice : 1_000_000_000n;
-      const code = await client.getCode({ address: destination });
-      const gas =
-        !code || code === "0x"
-          ? 21000n
-          : ((await client.estimateGas({ account, to: destination, value: 1n })) * 120n) / 100n;
-      const fee = gas * gasPrice;
-      const value = balance - fee;
-      if (value <= 0n) throw new Error("Not enough BNB in this cash link to cover BSC network gas.");
-      const hash = await createWalletClient({ account, chain: bsc, transport }).sendTransaction({
-        account,
-        chain: bsc,
-        to: destination,
-        value,
-        gas,
-        gasPrice,
-        type: "legacy",
-      });
-      await client.waitForTransactionReceipt({ hash });
-      const left = await client.getBalance({ address: account.address });
-      setBalance(left.toString());
-      setTxHash(hash);
+      setTxHash(sent.hash);
       setSweptTo(destination);
       setNote("");
     } catch (reason) {

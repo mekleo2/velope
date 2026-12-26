@@ -9,6 +9,7 @@ import {
   isSyncQrText,
   nextBackupMeta,
   openSyncPackage,
+  planSyncQr,
   sanitizeSyncPayload,
   syncApplyMessage,
   type SyncPayloadV1,
@@ -139,9 +140,12 @@ async function main() {
       statusPayload: { blob: "Z".repeat(3000) },
     }));
   }
-  const one = await encodeSyncQr(payload(pocket, realistic, [{ id: "c2", label: "Bea", address: address(), chain: "bsc", note: "desk" }]), privateKey);
-  assert(one.length >= 1, "expected at least one sync frame");
-  assert(one.every((part) => part.length <= SYNC_FRAME_LIMIT), `frame over ${SYNC_FRAME_LIMIT}: ${one.map((part) => part.length).join("+")}`);
+  const one = await encodeSyncQr(payload(pocket, realistic, [
+    { id: "c2", label: "Bea", address: address(), chain: "bsc", note: "desk" },
+    { id: "c3", label: "Cam", address: address(), chain: "base", note: "" },
+  ]), privateKey);
+  assert(one.length === 1, `10 txs + 2 contacts should be one frame, got ${one.length} (${one.map((part) => part.length).join("+")})`);
+  assert(one[0].length <= SYNC_FRAME_LIMIT, `frame over ${SYNC_FRAME_LIMIT}: ${one[0].length}`);
   assert(!one[0].includes(quoteNoise.slice(0, 40)) && !one[0].includes(receiptNoise.slice(0, 40)), "raw receipt leaked into the QR");
   const compact = await roundtrip(one, privateKey, pocket);
   assert(compact.transactions.length === 10, "compact transactions dropped");
@@ -162,6 +166,9 @@ async function main() {
   }
   const many = await encodeSyncQr(payload(pocket, bulky), privateKey);
   assert(many.length > 1, `expected multiple frames, got ${many.length}`);
+  const planned = await planSyncQr(payload(pocket, bulky), privateKey);
+  assert(planned.recent.length === 1, "recent sync should be one frame");
+  assert(planned.full.length > 1, "full history stays multi-frame");
   const merged = await roundtrip(many, privateKey, pocket);
   assert(merged.transactions.length === 40, "bulk transactions dropped");
 
@@ -175,9 +182,23 @@ async function main() {
   const replaced = await openSyncPackage(packed, privateKey, pocket);
   assert(replaced.transactions[0]?.id === "only", "session reset kept the old code");
 
-  const clean = sanitizeSyncPayload({ ...original, links: [tx("link-1", "cash", { kind: "cash", privateKey: claim })] });
-  assert(!clean.links?.[0]?.privateKey, "link key was not stripped");
+  const dead = key();
+  const live = key();
+  const clean = sanitizeSyncPayload({
+    ...original,
+    links: [
+      tx("link-dead", "cash", { kind: "cash", privateKey: dead, status: "FAILED" }),
+      tx("link-live", "cash", { kind: "cash", privateKey: live, status: "SUCCESS" }),
+      tx("link-done", "cash", { kind: "cash", privateKey: dead, status: "CANCELLED" }),
+    ],
+  });
+  assert(!clean.links?.[0]?.privateKey, "failed link key was not stripped");
+  assert(clean.links?.[1]?.privateKey === live, "active cash key should sync");
+  assert(!clean.links?.[2]?.privateKey, "cancelled link key was not stripped");
   assert(clean.transactions[0]?.privateKey === undefined, "transaction key was not stripped");
+  const cashOpened = await roundtrip(await encodeSyncQr(clean, privateKey), privateKey, pocket);
+  assert(cashOpened.links?.find((link) => link.id === "link-live")?.privateKey === live, "active cash key did not roundtrip");
+  assert(!cashOpened.links?.find((link) => link.id === "link-dead")?.privateKey, "failed cash key was imported");
 
   const hash = "ab".repeat(32);
   const fresh = nextBackupMeta({ backupConfirmed: false, lastBackedUpHash: null, lastBackedUpVersion: null }, { lastBackedUpHash: hash, lastBackedUpVersion: 3 }, hash);

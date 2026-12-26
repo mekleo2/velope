@@ -9,7 +9,7 @@ import { PocketBalances } from "@/components/balances";
 import { Field, Notice, PercentInput, Primary, Segmented, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { findSwapToken } from "@/lib/client/invoice";
-import { formatDisplay, formatPretty, formatUnits, insufficientBalance, parseBalances, parseTokens, parseUnits, pollStatus, quoteAmountIn, quoteOf, requestBalanceRefresh, signIntent, spendableBalances, BALANCE_REFRESH, type PocketBalance } from "@/lib/client/pocket";
+import { formatDisplay, formatPretty, formatUnits, amountsShortfall, parseBalances, parseTokens, parseUnits, pollStatus, quoteOf, quoteSpend, requestBalanceRefresh, signIntent, spendableBalances, spendAtoms, BALANCE_REFRESH, type PocketBalance } from "@/lib/client/pocket";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
 import { saveActiveRecord } from "@/lib/client/localPocket";
 
@@ -114,7 +114,8 @@ export default function SwapPage() {
       spendRef.current = spend;
       const units = parseUnits(spend, from.decimals);
       if (BigInt(units) > BigInt(from.raw)) {
-        throw new Error(insufficientBalance(from.symbol, BigInt(units), BigInt(from.raw), from.decimals));
+        const gap = amountsShortfall(from.symbol, BigInt(units), BigInt(from.raw), from.decimals);
+        if (gap) throw new Error(gap);
       }
       const quoted = await apiPost("/api/quote", {
         kind: "swap",
@@ -127,9 +128,10 @@ export default function SwapPage() {
       const envelope = quoteOf(quoted);
       const depositAddress = envelope?.quote?.depositAddress;
       if (!depositAddress) throw new Error("Verified quote did not include a deposit address.");
-      const required = quoteAmountIn(envelope, false);
-      if (required != null && required > BigInt(from.raw)) {
-        throw new Error(insufficientBalance(from.symbol, required, BigInt(from.raw), from.decimals));
+      const spendView = quoteSpend(envelope, false, from.decimals);
+      if (spendView) {
+        const gap = amountsShortfall(from.symbol, spendAtoms(spendView, from.decimals), BigInt(from.raw), from.decimals);
+        if (gap) throw new Error(gap);
       }
       setPending(envelope);
     } catch (reason) {
@@ -148,9 +150,10 @@ export default function SwapPage() {
     try {
       const session = await ensureSession(address.toLowerCase());
       if (!session) throw new Error("Unlock the pocket first.");
-      const required = quoteAmountIn(pending, false);
-      if (required != null && required > BigInt(source.raw)) {
-        throw new Error(insufficientBalance(source.symbol, required, BigInt(source.raw), source.decimals));
+      const spendView = quoteSpend(pending, false, source.decimals);
+      if (spendView) {
+        const gap = amountsShortfall(source.symbol, spendAtoms(spendView, source.decimals), BigInt(source.raw), source.decimals);
+        if (gap) throw new Error(gap);
       }
       await signIntent({
         depositAddress: pending.quote.depositAddress,

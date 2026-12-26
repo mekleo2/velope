@@ -3,8 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Primary } from "@/components/kit";
-import { MaskedLink } from "@/components/masked-link";
-import { formatPretty, formatUnits } from "@/lib/client/pocket";
+import { CashLinkActions } from "@/components/cash-link-actions";
+import { formatPretty, formatUnits, quoteSpend } from "@/lib/client/pocket";
 import { feeSummary } from "@/lib/client/suite";
 import type { QuoteEnvelope } from "@/lib/types";
 
@@ -24,9 +24,11 @@ export type SentPayment = {
   amount: string;
   token: string;
   recipient: string;
-  phase?: "sent" | "funding" | "ready" | "failed";
+  phase?: "sent" | "funding" | "ready" | "failed" | "claimed" | "cancelled";
   detail?: string;
   claimUrl?: string;
+  recordId?: string;
+  txHash?: string;
 };
 
 function shortRecipient(address: string) {
@@ -64,6 +66,8 @@ export function QuotePreview({
   signDisabled = false,
   quoting = false,
   progress = "",
+  account = "",
+  onCashResolved,
 }: {
   fromSymbol: string;
   toSymbol: string;
@@ -84,6 +88,8 @@ export function QuotePreview({
   signDisabled?: boolean;
   quoting?: boolean;
   progress?: string;
+  account?: string;
+  onCashResolved?: (result: { status: "CLAIMED" | "CANCELLED"; txHash?: string; note: string }) => void;
 }) {
   const [open, setOpen] = useState(false);
   const signing = phase === "signing";
@@ -95,7 +101,18 @@ export function QuotePreview({
     const recipient = sent?.recipient ? shortRecipient(sent.recipient) : "";
     const summary = [amount, token].filter(Boolean).join(" ");
     const line = summary && recipient ? `${summary} -> ${recipient}` : summary || recipient;
-    const heading = sent?.phase === "funding" ? "Funding on BSC..." : sent?.phase === "ready" ? "Ready to claim" : sent?.phase === "failed" ? "Funding failed" : "Payment sent";
+    const heading =
+      sent?.phase === "funding"
+        ? "Funding on BSC..."
+        : sent?.phase === "ready"
+          ? "Ready to claim"
+          : sent?.phase === "failed"
+            ? "Funding failed"
+            : sent?.phase === "cancelled"
+              ? "Cash link cancelled"
+              : sent?.phase === "claimed"
+                ? "Already claimed"
+                : "Payment sent";
     return (
       <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center">
         <div className="relative w-full max-w-lg rounded-xl border border-white/10 bg-[#141619] p-5 text-center" role="dialog" aria-modal="true" aria-label={heading}>
@@ -108,10 +125,17 @@ export function QuotePreview({
           <h2 className="mt-2 text-xl font-medium">{heading}</h2>
           {line ? <p className="discreet mt-2 font-mono text-sm tabular-nums">{line}</p> : null}
           {sent?.detail ? <p className="mt-2 text-sm text-secondary">{sent.detail}</p> : null}
-          {sent?.claimUrl ? (
+          {sent?.claimUrl && sent.phase === "ready" && onCashResolved ? (
             <div className="mt-4 text-left">
-              <MaskedLink url={sent.claimUrl} />
+              <CashLinkActions url={sent.claimUrl} phase="ready" account={account} onResolved={onCashResolved} />
             </div>
+          ) : null}
+          {sent?.txHash ? (
+            <p className="mt-3 text-sm">
+              <a className="text-accent" href={`https://bscscan.com/tx/${sent.txHash}`} target="_blank" rel="noreferrer">
+                View on BscScan
+              </a>
+            </p>
           ) : null}
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Link href={receiptHref} className="inline-flex h-11 items-center rounded-lg border border-white/10 px-4 text-sm hover:bg-[#22262C]" onClick={() => onDone?.()}>
@@ -138,8 +162,9 @@ export function QuotePreview({
     );
   }
 
-  const maxSpend = exactOutput ? humanAtomic(quote?.quote?.maxAmountIn, fromDecimals) : "";
-  const spend = maxSpend || humanFormatted(quote?.quote?.amountInFormatted) || humanAtomic(quote?.quote?.amountIn, fromDecimals);
+  const spendView = quoteSpend(quote, exactOutput, fromDecimals);
+  const spend = spendView?.human || humanFormatted(quote?.quote?.amountInFormatted) || humanAtomic(quote?.quote?.amountIn, fromDecimals);
+  const spendLabel = spendView?.ceiling ? "You spend (max)" : "You spend";
   const estimated = humanFormatted(quote?.quote?.amountOutFormatted) || humanAtomic(quote?.quote?.amountOut, toDecimals);
   const minimum = humanAtomic(quote?.quote?.minAmountOut, toDecimals);
   return (
@@ -163,7 +188,7 @@ export function QuotePreview({
               </div>
               <div className="flex items-start justify-between gap-3">
                 <dt className="text-secondary">Total fees</dt>
-                <dd className="min-w-0 text-right break-words">{batch.fees}</dd>
+                <dd className="whitespace-nowrap text-right">{batch.fees}</dd>
               </div>
             </dl>
             <ul className="grid gap-1 font-mono text-xs">
@@ -174,22 +199,22 @@ export function QuotePreview({
         ) : (
           <dl className="mt-4 grid gap-2 text-sm">
             <div className="flex justify-between gap-3">
-              <dt className="text-secondary">You spend</dt>
-              <dd className="discreet text-right font-mono tabular-nums">{spend ? `${maxSpend ? "~" : ""}${spend} ${fromSymbol}` : fromSymbol}</dd>
+              <dt className="text-secondary">{spendLabel}</dt>
+              <dd className="discreet whitespace-nowrap text-right font-mono tabular-nums">{spend ? `${spend} ${fromSymbol}` : fromSymbol}</dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-secondary">Estimated receive</dt>
-              <dd className="discreet text-right font-mono tabular-nums">{estimated ? `~${estimated} ${toSymbol}` : toSymbol}</dd>
+              <dd className="discreet whitespace-nowrap text-right font-mono tabular-nums">{estimated ? `~${estimated} ${toSymbol}` : toSymbol}</dd>
             </div>
             {minimum ? (
               <div className="flex justify-between gap-3">
                 <dt className="text-secondary">Minimum receive</dt>
-                <dd className="discreet text-right font-mono tabular-nums">{minimum} {toSymbol}</dd>
+                <dd className="discreet whitespace-nowrap text-right font-mono tabular-nums">{minimum} {toSymbol}</dd>
               </div>
             ) : null}
             <div className="flex items-start justify-between gap-3">
-              <dt className="text-secondary">Fees</dt>
-              <dd className="min-w-0 text-right break-words">{feeSummary(quote, { fromSymbol, toSymbol, fromDecimals, toDecimals })}</dd>
+              <dt className="shrink-0 text-secondary">Fees</dt>
+              <dd className="whitespace-nowrap text-right">{feeSummary(quote, { fromSymbol, toSymbol, fromDecimals, toDecimals })}</dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-secondary">Refunds</dt>
