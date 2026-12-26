@@ -16,13 +16,14 @@ import { copyText } from "@/components/feedback";
 import { Field, Notice, Primary, Segmented, Shell, inputClass } from "@/components/kit";
 import { apiGet, messageFrom } from "@/lib/client/api";
 import { passphraseAccepted } from "@/lib/client/passphrase";
-import { exportLocalVault, listLocalActivity, listLocalContacts, listLocalLinks, peekLocalKey, renameLocalPocket, saveLocalActivity, saveLocalContact, saveLocalLink } from "@/lib/client/localPocket";
+import { exportLocalVault, listLocalActivity, listLocalContacts, listLocalLinks, peekLocalKey, readAutoLockMinutes, renameLocalPocket, saveLocalActivity, saveLocalContact, saveLocalLink, writeAutoLockMinutes, type AutoLockMinutes } from "@/lib/client/localPocket";
 import { buildReceiptPdf, downloadBlob, offerVaultFile, receiptDownloadName, vaultDownloadName } from "@/lib/client/pdf";
 import { readNativeBalance } from "@/lib/client/cashLink";
 import { cashPhase, cashPhaseLabel, cashLinkPending, type CashPhase } from "@/lib/client/history";
 import { localBackupCopy } from "@/lib/client/pocketSync";
 import { PAYOUT_CHAINS } from "@/lib/client/suite";
 import { ACTIVITY_REFRESH, humanActivityAmount, requestBalanceRefresh } from "@/lib/client/pocket";
+import { encodeProofLink } from "@/lib/client/proofLink";
 import { readUnlockSignature } from "@/lib/client/session";
 import { exportVault, importVault, listActivity, listCashLinks, listContacts, saveActivity, saveCashLink, saveContact } from "@/lib/client/vault";
 import { isPocketEnvelope } from "@/lib/client/vaultFile";
@@ -30,6 +31,7 @@ import type { ActivityRecord, ContactRecord } from "@/lib/types";
 
 const SyncQrModal = dynamic(() => import("@/components/sync-qr-modal").then((mod) => mod.SyncQrModal), { ssr: false });
 const QrScannerModal = dynamic(() => import("@/components/qr-scanner-modal").then((mod) => mod.QrScannerModal), { ssr: false });
+const HandoffModal = dynamic(() => import("@/components/handoff-modal").then((mod) => mod.HandoffModal), { ssr: false });
 
 const OPEN_STATUS = new Set(["PROCESSING", "PENDING_DEPOSIT", "KNOWN_DEPOSIT_TX"]);
 const FINAL_STATUS = new Set(["SUCCESS", "REFUNDED", "FAILED"]);
@@ -110,6 +112,10 @@ export default function ActivityPage() {
   const [revealed, setRevealed] = useState("");
   const [syncOpen, setSyncOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [lockMinutes, setLockMinutes] = useState<AutoLockMinutes>(15);
+  const [proofCopied, setProofCopied] = useState("");
+  const [proofRecord, setProofRecord] = useState<ActivityRecord | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [nameDraft, setNameDraft] = useState(pocket.local.name ?? "");
   const [editingName, setEditingName] = useState(false);
@@ -269,8 +275,12 @@ export default function ActivityPage() {
     };
   }, [address, pocket.mode, pocket.local.unlocked]);
 
-  function exportReceipt(record: ActivityRecord) {
-    const body = {
+  useEffect(() => {
+    setLockMinutes(readAutoLockMinutes());
+  }, []);
+
+  function receiptOf(record: ActivityRecord) {
+    return {
       label: "Payment receipt",
       timestamp: record.createdAt,
       amount: shownAmount(record.amount),
@@ -279,6 +289,45 @@ export default function ActivityPage() {
       signedQuote: record.signedQuote ?? null,
       signedStatus: record.statusPayload ?? null,
     };
+  }
+
+  function settled(record: ActivityRecord) {
+    const value = (record.status ?? "").toUpperCase();
+    return Boolean(record.txHash) || value === "SUCCESS" || value === "CONFIRMED" || value === "SETTLED";
+  }
+
+  function csvCell(value: string) {
+    if (/[",\n\r]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
+    return value;
+  }
+
+  function exportActivityCsv() {
+    const header = ["Date", "Type", "Status", "Asset", "Amount", "Recipient", "Memo", "Tx Hash", "BscScan URL"];
+    const lines = rows.map((row) => [
+      row.createdAt,
+      row.kind,
+      row.status ?? "",
+      row.symbol,
+      shownAmount(row.amount),
+      row.counterparty ?? "",
+      row.memo,
+      row.txHash ?? "",
+      row.txHash ? `https://bscscan.com/tx/${row.txHash}` : "",
+    ].map((value) => csvCell(value)).join(","));
+    const body = [header.join(","), ...lines].join("\n");
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadBlob(new Blob([body], { type: "text/csv;charset=utf-8" }), `velope-activity-${stamp}.csv`);
+  }
+
+  async function copyProof(record: ActivityRecord) {
+    const url = await encodeProofLink(receiptOf(record), window.location.origin);
+    await copyText(url);
+    setProofCopied(record.id);
+    window.setTimeout(() => setProofCopied((current) => (current === record.id ? "" : current)), 1200);
+  }
+
+  function exportReceipt(record: ActivityRecord) {
+    const body = receiptOf(record);
     const receiptName = receiptDownloadName(pocket.local.name, record.txHash);
     downloadBlob(new Blob([JSON.stringify(body, null, 2)], { type: "application/json" }), receiptName);
     downloadBlob(
@@ -335,7 +384,7 @@ export default function ActivityPage() {
   const lockedLocal = pocket.mode === "local" && !pocket.local.unlocked;
   if (
     lockedLocal &&
-    (rows.length > 0 || links.length > 0 || contacts.length > 0 || revealed || reveal || proofHash || syncOpen || scanOpen || error || Object.keys(phases).length > 0)
+    (rows.length > 0 || links.length > 0 || contacts.length > 0 || revealed || reveal || proofHash || proofRecord || syncOpen || scanOpen || handoffOpen || error || Object.keys(phases).length > 0)
   ) {
     setRows([]);
     setLinks([]);
@@ -344,8 +393,10 @@ export default function ActivityPage() {
     setRevealed("");
     setReveal(false);
     setProofHash("");
+    setProofRecord(null);
     setSyncOpen(false);
     setScanOpen(false);
+    setHandoffOpen(false);
     setError("");
   }
   const backup = localBackupCopy(pocket.local);
@@ -397,7 +448,12 @@ export default function ActivityPage() {
             />
             {tab === "transactions" ? (
               <div className="mt-5 grid gap-3">
-                <p className="text-sm text-secondary">History, memos, and signed 1Click payloads stay in encrypted browser storage.</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-secondary">History, memos, and signed 1Click payloads stay in encrypted browser storage.</p>
+                  {rows.length > 0 ? (
+                    <button type="button" className={secondary} onClick={exportActivityCsv}>Export CSV</button>
+                  ) : null}
+                </div>
                 {!address && pocket.mode === "external" ? <Notice>Connect the wallet that unlocked the pocket.</Notice> : null}
                 {!hydrated && rows.length === 0 ? (
                   <p className="text-sm text-secondary">Loading activity...</p>
@@ -422,7 +478,12 @@ export default function ActivityPage() {
                         {row.txHash ? <div className="mt-2"><HashCopy value={row.txHash} /></div> : null}
                         <div className="mt-3 flex flex-wrap gap-2">
                           {row.txHash ? (
-                            <button type="button" className={secondary} onClick={() => setProofHash(row.txHash ?? "")}>Proof card</button>
+                            <button type="button" className={secondary} onClick={() => { setProofRecord(row); setProofHash(row.txHash ?? ""); }}>Proof card</button>
+                          ) : null}
+                          {settled(row) ? (
+                            <button type="button" className={secondary} onClick={() => void copyProof(row).catch((reason) => setError(messageFrom(reason)))}>
+                              {proofCopied === row.id ? "Copied ✓" : "Copy proof link"}
+                            </button>
                           ) : null}
                           {row.kind === "payout" ? (
                             row.signedQuote || row.statusPayload != null ? (
@@ -590,6 +651,26 @@ export default function ActivityPage() {
                   </p>
                 </div>
                 {pocket.mode === "local" && showBackup ? <p className={`text-sm ${backup.tone === "ok" ? "text-ok" : "text-warn"}`}>{backup.text}</p> : null}
+                {pocket.mode === "local" ? (
+                  <div>
+                    <p className="text-sm text-secondary">Auto-lock after inactivity</p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {([5, 15, 30] as const).map((minutes) => (
+                        <button
+                          key={minutes}
+                          type="button"
+                          className={`h-8 rounded-lg border px-2.5 text-xs ${lockMinutes === minutes ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`}
+                          onClick={() => {
+                            writeAutoLockMinutes(minutes);
+                            setLockMinutes(minutes);
+                          }}
+                        >
+                          {minutes}m
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
                 {pocket.mode === "local" && pocket.local.unlocked ? (
                   <div>
                     <p className="text-sm text-secondary">Pocket name</p>
@@ -734,6 +815,14 @@ export default function ActivityPage() {
                       >
                         Scan sync QR
                       </button>
+                      <button
+                        type="button"
+                        className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C] disabled:cursor-not-allowed disabled:opacity-60"
+                        disabled={!pocket.local.unlocked}
+                        onClick={() => setHandoffOpen(true)}
+                      >
+                        Open on another device
+                      </button>
                     </div>
                   </div>
                 ) : (
@@ -794,9 +883,10 @@ export default function ActivityPage() {
           </section>
         </aside>
       </div>
-      {proofHash ? <ProofCard userAddress={address} initialHash={proofHash} auto onClose={() => setProofHash("")} /> : null}
+      {proofHash ? <ProofCard userAddress={address} initialHash={proofHash} receipt={proofRecord ? receiptOf(proofRecord) : null} auto onClose={() => { setProofHash(""); setProofRecord(null); }} /> : null}
       {syncOpen ? <SyncQrModal onClose={() => setSyncOpen(false)} /> : null}
       {scanOpen ? <QrScannerModal mode="sync" onClose={() => setScanOpen(false)} /> : null}
+      {handoffOpen ? <HandoffModal onClose={() => setHandoffOpen(false)} /> : null}
     </Shell>
   );
 }

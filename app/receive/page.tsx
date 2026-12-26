@@ -498,7 +498,7 @@ export default function ReceivePage() {
                     </button>
                   </div>
                 )}
-                {bscReceive?.address ? <RequestAmount address={bscReceive.address} onEncode={(payload) => setRequestEncode(payload)} /> : null}
+                {bscReceive?.address ? <RequestAmount address={bscReceive.address} tokens={tokens} onEncode={(payload) => setRequestEncode(payload)} /> : null}
                 {badges.length > 0 ? (
                   <details className="rounded-lg border border-line bg-surface-2 px-3 py-2">
                     <summary className="cursor-pointer text-sm">Supported networks ({badges.length})</summary>

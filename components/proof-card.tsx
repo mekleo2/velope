@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { Card, Field, Notice, Primary, Segmented, inputClass } from "@/components/kit";
+import { copyText } from "@/components/feedback";
 import { apiPost, messageFrom } from "@/lib/client/api";
+import { encodeProofLink } from "@/lib/client/proofLink";
 import { formatPretty, formatUnits } from "@/lib/client/pocket";
 
 import { knownToken } from "@/lib/knownTokens";
@@ -81,11 +83,13 @@ export function ProofCard({
   userAddress,
   initialHash = "",
   auto = false,
+  receipt,
   onClose,
 }: {
   userAddress?: string;
   initialHash?: string;
   auto?: boolean;
+  receipt?: object | null;
   onClose?: () => void;
 }) {
   const [mode, setMode] = useState<"single" | "compare">("single");
@@ -95,6 +99,7 @@ export function ProofCard({
   const [direct, setDirect] = useState<ChainProof | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   async function load(txHash: string) {
     return (await apiPost("/api/proof", { txHash, userAddress })) as ChainProof;
@@ -153,6 +158,23 @@ export function ProofCard({
       <Primary disabled={loading || !pocketHash.trim() || (mode === "compare" && !directHash.trim())} onClick={() => run()}>
         {loading ? "Checking BSC RPC..." : "Look up"}
       </Primary>
+      {receipt ? (
+        <button
+          type="button"
+          className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
+          onClick={() => {
+            void encodeProofLink(receipt, window.location.origin)
+              .then((url) => copyText(url))
+              .then(() => {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1200);
+              })
+              .catch((reason) => setError(messageFrom(reason)));
+          }}
+        >
+          {copied ? "Copied ✓" : "Copy proof link"}
+        </button>
+      ) : null}
       {loading ? <Notice>Checking BSC RPC...</Notice> : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {pocket ? (

@@ -148,6 +148,12 @@ export function BalanceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!address || locked) {
       setDeposit(null);
+      balancesRef.current = [];
+      setBalances([]);
+      setReady(false);
+      setUpdatedAt(0);
+      setError("");
+      setCreditState("idle");
       return;
     }
     const id = address.toLowerCase();

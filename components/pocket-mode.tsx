@@ -22,6 +22,7 @@ import {
   hydrateLocalMeta,
   importLocalVault,
   lockLocalPocket,
+  peekAutoLockNotice,
   signLocalMessage,
   subscribeLocal,
   unlockLocalPocket,
@@ -383,6 +384,7 @@ export function UnlockPocketCard({
 }) {
   const pocket = useActivePocket();
   const address = pocket.local.savedAddress;
+  const lockNote = pocket.local.unlocked ? "" : peekAutoLockNotice();
   return (
     <Card title={title}>
       <p className="text-sm text-muted">
@@ -393,6 +395,7 @@ export function UnlockPocketCard({
             : "Private pocket saved on this device. "}
         {detail ? null : "The key was cleared from memory on lock or reload."}
       </p>
+      {lockNote ? <p className="text-sm text-secondary">{lockNote}</p> : null}
       <UnlockFields />
       <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
         <button type="button" className="h-10 text-secondary" onClick={() => pocket.openSetup("import")}>

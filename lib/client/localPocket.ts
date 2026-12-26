@@ -4,12 +4,19 @@ import { readUnlockSignature } from "@/lib/client/session";
 import { assertPocketPassphrase } from "@/lib/client/passphrase";
 import { isPocketEnvelope, openVault, sealVault, validatePocketPayload, type VaultEnvelope } from "@/lib/client/vaultFile";
 import { mergeActivity, mergeContacts, pocketStateHash } from "@/lib/client/pocketSync";
+import { sealHandoff } from "@/lib/client/handoff";
 import { nextBackupMeta, sanitizeSyncPayload, type SyncApplyCounts, type SyncPayloadV1 } from "@/lib/client/syncQr";
 import type { ActivityRecord, ContactRecord } from "@/lib/types";
 
 export const LOCAL_ITERATIONS = 600_000;
-const IDLE_MS = 15 * 60 * 1000;
+const LOCK_PREF_KEY = "velope.autoLockMinutes";
 const ROW_ID = "local";
+
+export type AutoLockMinutes = 5 | 15 | 30;
+
+let lastActivityAt = 0;
+let lastBumpAt = 0;
+let autoLockNotice = "";
 
 export class VaultVersionError extends Error {
   readonly version = 1;
@@ -82,7 +89,6 @@ const SERVER_SNAPSHOT: LocalSnapshot = {
 let secret: Secret | null = null;
 let busy = false;
 let paused = 0;
-let timer = 0;
 let bound = false;
 let saved = false;
 let savedAddress: `0x${string}` | null = null;
@@ -171,28 +177,70 @@ async function withBusy<T>(action: () => Promise<T>) {
 }
 
 function armIdle() {
-  window.clearTimeout(timer);
-  if (!secret || paused > 0) return;
-  timer = window.setTimeout(() => lockLocalPocket(), IDLE_MS);
+  lastActivityAt = Date.now();
+  lastBumpAt = lastActivityAt;
+}
+
+function noteActivity() {
+  const now = Date.now();
+  if (now - lastBumpAt < 2000) return;
+  lastBumpAt = now;
+  lastActivityAt = now;
+}
+
+export function readAutoLockMinutes(): AutoLockMinutes {
+  if (typeof window === "undefined") return 15;
+  try {
+    const raw = Number(window.localStorage.getItem(LOCK_PREF_KEY));
+    if (raw === 5 || raw === 15 || raw === 30) return raw;
+  } catch {
+    // Preference stays at the default when storage is blocked.
+  }
+  return 15;
+}
+
+export function writeAutoLockMinutes(minutes: AutoLockMinutes) {
+  window.localStorage.setItem(LOCK_PREF_KEY, String(minutes));
+}
+
+export function peekAutoLockNotice() {
+  return autoLockNotice;
+}
+
+function idleDue() {
+  if (!secret || paused > 0 || !lastActivityAt) return false;
+  return Date.now() - lastActivityAt >= readAutoLockMinutes() * 60_000;
+}
+
+function checkIdle() {
+  if (!idleDue()) return;
+  autoLockNotice = "Locked automatically after inactivity";
+  lockLocalPocket(true);
 }
 
 function bindIdle() {
   if (bound || typeof window === "undefined") return;
   bound = true;
-  const bump = () => armIdle();
-  window.addEventListener("pointerdown", bump);
-  window.addEventListener("keydown", bump);
+  window.addEventListener("pointerdown", noteActivity, { passive: true });
+  window.addEventListener("keydown", noteActivity);
+  window.addEventListener("touchstart", noteActivity, { passive: true });
+  window.addEventListener("scroll", noteActivity, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkIdle();
+  });
+  window.addEventListener("focus", () => checkIdle());
+  window.addEventListener("pageshow", () => checkIdle());
+  window.setInterval(checkIdle, 10_000);
   window.addEventListener("pagehide", () => lockLocalPocket());
 }
 
 export function pauseAutoLock() {
   paused += 1;
-  window.clearTimeout(timer);
 }
 
 export function resumeAutoLock() {
   paused = Math.max(0, paused - 1);
-  armIdle();
+  if (paused === 0) armIdle();
 }
 
 export function subscribeLocal(listener: () => void) {
@@ -259,6 +307,7 @@ function plainOf(value: Secret): Plain {
 
 function adopt(plain: Plain, key: CryptoKey, salt: Uint8Array, meta?: RowMeta) {
   if (!/^0x[0-9a-fA-F]{64}$/.test(plain.privateKeyHex)) throw new Error("This backup does not contain a pocket key.");
+  autoLockNotice = "";
   const address = privateKeyToAccount(plain.privateKeyHex).address;
   if (address.toLowerCase() !== plain.address.toLowerCase()) throw new Error("The pocket key does not match the saved address.");
   secret = {
@@ -394,9 +443,9 @@ async function askPersist() {
   }
 }
 
-export function lockLocalPocket() {
+export function lockLocalPocket(automatic = false) {
   secret = null;
-  window.clearTimeout(timer);
+  if (!automatic) autoLockNotice = "";
   publish();
 }
 
@@ -593,6 +642,58 @@ export async function confirmLocalBackup() {
   secret.lastBackedUpVersion = 3;
   await writeSecret();
   publish();
+}
+
+export async function createHandoffPayload(passphrase: string) {
+  if (!secret) throw new Error("Unlock the private pocket first.");
+  const row = await readRow();
+  if (!row || row.v !== 2) throw new Error("No private pocket is saved on this device.");
+  const salt = b64ToBytes(row.salt);
+  const key = await deriveKey(passphrase, salt, row.iterations || LOCAL_ITERATIONS);
+  let plain: Plain;
+  try {
+    plain = await decryptPlain(key, row.iv, row.cipher);
+  } catch {
+    throw new Error("That passphrase did not open this pocket.");
+  }
+  if (plain.privateKeyHex.toLowerCase() !== secret.privateKeyHex.toLowerCase()) {
+    throw new Error("That passphrase did not open this pocket.");
+  }
+  return sealHandoff(secret.privateKeyHex, secret.name ?? plain.name ?? "", passphrase);
+}
+
+export async function installHandoffPocket(input: { privateKeyHex: `0x${string}`; name: string; passphrase: string }) {
+  assertPocketPassphrase(input.passphrase);
+  const name = normalizePocketName(input.name);
+  return withBusy(async () => {
+    const account = privateKeyToAccount(input.privateKeyHex);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const key = await deriveKey(input.passphrase, salt, LOCAL_ITERATIONS);
+    const plain: Plain = {
+      privateKeyHex: input.privateKeyHex,
+      address: account.address,
+      createdAt: new Date().toISOString(),
+      backupConfirmed: false,
+      backupDirty: true,
+      contacts: [],
+      activity: [],
+      links: [],
+      ...(name ? { name } : {}),
+    };
+    const packed = await encryptPlain(key, plain);
+    await writeRow({
+      v: 2,
+      kdf: "PBKDF2-SHA-256",
+      iterations: LOCAL_ITERATIONS,
+      salt: bytesToB64(salt),
+      iv: packed.iv,
+      cipher: packed.cipher,
+      address: account.address,
+      formatVersion: 3,
+    });
+    adopt(plain, key, salt);
+    await askPersist();
+  });
 }
 
 async function mutate(update: (current: Secret) => void) {

@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAccount } from "wagmi";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { ProofCard } from "@/components/proof-card";
 import { apiPost, messageFrom } from "@/lib/client/api";
 import { humanActivityAmount } from "@/lib/client/pocket";
+import { decodeProofLink } from "@/lib/client/proofLink";
 import { MAINNET_SAMPLE_RECEIPT } from "@/lib/client/sampleReceipt";
 
 const SAMPLE_HINT = "No settled mainnet receipt is bundled. Paste one into lib/client/sampleReceipt.ts as MAINNET_SAMPLE_RECEIPT, or drop the JSON below.";
@@ -60,6 +61,27 @@ export default function VerifyPage() {
   const [exposure, setExposure] = useState<{ balanceBnb: string; nonce: number; explorerUrl: string } | null>(null);
   const [exposureError, setExposureError] = useState("");
   const [sampleNote, setSampleNote] = useState("");
+
+  useEffect(() => {
+    const fragment = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : "";
+    if (window.location.hash) window.history.replaceState(null, "", "/verify");
+    if (!fragment) return;
+    let active = true;
+    void decodeProofLink(fragment)
+      .then((json) => {
+        if (!active) return;
+        setText(json);
+        return check(json);
+      })
+      .catch((reason) => {
+        if (active) setError(messageFrom(reason));
+      });
+    return () => {
+      active = false;
+    };
+    // The fragment is read once, then removed from the address bar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function loadFile(file: File) {
     setFilename(file.name);

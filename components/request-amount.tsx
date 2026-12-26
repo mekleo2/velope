@@ -1,30 +1,59 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { copyText } from "@/components/feedback";
+import { orderedBscTokens } from "@/components/one-click-networks";
+import type { TokenInfo } from "@/lib/types";
 
-const CHOICES = ["USDT", "USDC", "BNB"] as const;
+const QUICK = ["USDT", "USDC", "BNB"] as const;
 
 export function RequestAmount({
   address,
+  tokens = [],
   onEncode,
 }: {
   address: string;
+  tokens?: TokenInfo[];
   onEncode: (payload: string | null) => void;
 }) {
-  const [symbol, setSymbol] = useState<(typeof CHOICES)[number]>("USDT");
+  const [symbol, setSymbol] = useState("USDT");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [copied, setCopied] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
+  const extras = useMemo(
+    () => orderedBscTokens(tokens).filter((token) => !QUICK.includes(token.symbol.toUpperCase() as (typeof QUICK)[number])),
+    [tokens],
+  );
+  const extraActive = !QUICK.includes(symbol.toUpperCase() as (typeof QUICK)[number]);
+  const needle = query.trim().toLowerCase();
+  const filtered = extras.filter((token) => `${token.symbol} ${token.blockchain}`.toLowerCase().includes(needle));
   const valid = /^\d+(\.\d+)?$/.test(amount.trim()) && Number(amount) > 0;
   const noteQuery = note.trim() ? `&note=${encodeURIComponent(note.trim().slice(0, 80))}` : "";
-  const link = valid && typeof window !== "undefined" ? `${window.location.origin}/pay?to=${address}&token=${symbol}&amount=${amount.trim()}${noteQuery}` : "";
+  const link = valid && typeof window !== "undefined" ? `${window.location.origin}/pay?to=${address}&token=${encodeURIComponent(symbol)}&amount=${amount.trim()}${noteQuery}` : "";
   const report = useRef(onEncode);
   report.current = onEncode;
 
   useEffect(() => {
     report.current(link || null);
   }, [link, valid, amount, symbol, note]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    function onPointer(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setMoreOpen(false);
+    }
+    document.addEventListener("mousedown", onPointer);
+    return () => document.removeEventListener("mousedown", onPointer);
+  }, [moreOpen]);
+
+  function pickQuick(next: (typeof QUICK)[number]) {
+    setSymbol(next);
+    setMoreOpen(false);
+    setQuery("");
+  }
 
   async function share() {
     if (!link) return;
@@ -48,17 +77,59 @@ export function RequestAmount({
         <p className="text-sm font-medium">Request payment</p>
         <p className="mt-1 text-sm text-secondary">Optional amount and note. The raw link stays behind Copy and Share.</p>
       </div>
-      <div className="flex flex-wrap gap-1 rounded-lg bg-surface-2 p-1">
-        {CHOICES.map((choice) => (
+      <div ref={rootRef} className="relative">
+        <div className="flex flex-nowrap gap-1 rounded-lg bg-surface-2 p-1">
+          {QUICK.map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              className={`seg min-w-0 flex-1 ${symbol === choice ? "seg-on" : ""}`}
+              onClick={() => pickQuick(choice)}
+            >
+              {choice}
+            </button>
+          ))}
           <button
-            key={choice}
             type="button"
-            className={`seg flex-1 ${symbol === choice ? "seg-on" : ""}`}
-            onClick={() => setSymbol(choice)}
+            className={`seg shrink-0 px-2 ${extraActive ? "seg-on" : ""}`}
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((open) => !open)}
           >
-            {choice}
+            {extraActive ? `${symbol} ▾` : "+ More"}
           </button>
-        ))}
+        </div>
+        {moreOpen ? (
+          <div className="absolute z-30 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-line bg-[#141619] p-2 shadow-xl">
+            <input
+              className="mb-2 h-10 w-full rounded-lg border border-line bg-surface-2 px-3 text-sm"
+              value={query}
+              autoComplete="off"
+              placeholder="Search BSC token"
+              aria-label="Search BSC token"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <ul className="grid">
+              {filtered.map((token) => (
+                <li key={token.assetId}>
+                  <button
+                    type="button"
+                    className="flex min-h-10 w-full items-center rounded-lg px-2 text-left text-sm hover:bg-[#1B1E23]"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      setSymbol(token.symbol);
+                      setMoreOpen(false);
+                      setQuery("");
+                    }}
+                  >
+                    {token.symbol}
+                  </button>
+                </li>
+              ))}
+              {filtered.length === 0 ? <li className="px-2 py-2 text-sm text-muted">No other BSC tokens yet.</li> : null}
+            </ul>
+            <p className="px-2 pt-2 text-[11px] text-muted">Only 1Click-supported BSC assets credit automatically to your pocket.</p>
+          </div>
+        ) : null}
       </div>
       <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
         <input
