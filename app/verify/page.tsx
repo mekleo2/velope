@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { FileJson } from "lucide-react";
 import { useAccount } from "wagmi";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { ProofCard } from "@/components/proof-card";
@@ -123,24 +124,28 @@ export default function VerifyPage() {
               <p><span className="text-fg">1Click quote signature.</span> Checks the assets, amounts, recipient, refund address, and deadline signed by 1Click. <span className="text-muted">1Click's SDK quote signature does not cover the confidentiality header.</span></p>
               <p><span className="text-fg">Live BSC mainnet settlement.</span> Confirms the payout transaction directly on BSC RPC.</p>
             </div>
-            <button
-              type="button"
-              className="text-sm text-secondary hover:text-fg"
-              onClick={() => {
-                setSampleNote("");
-                if (!MAINNET_SAMPLE_RECEIPT || typeof MAINNET_SAMPLE_RECEIPT !== "object") {
-                  setReport(null);
-                  setSampleNote(SAMPLE_HINT);
-                  return;
-                }
-                const sample = JSON.stringify(MAINNET_SAMPLE_RECEIPT, null, 2);
-                setText(sample);
-                setFilename("sample-receipt.json");
-                void check(sample);
-              }}
-            >
-              Load sample receipt
-            </button>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm text-secondary">Receipt JSON</span>
+              <button
+                type="button"
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-[rgba(212,175,106,0.45)] bg-[rgba(212,175,106,0.12)] px-3 text-xs font-medium text-accent hover:border-accent hover:bg-[rgba(212,175,106,0.22)]"
+                onClick={() => {
+                  setSampleNote("");
+                  if (!MAINNET_SAMPLE_RECEIPT || typeof MAINNET_SAMPLE_RECEIPT !== "object") {
+                    setReport(null);
+                    setSampleNote(SAMPLE_HINT);
+                    return;
+                  }
+                  const sample = JSON.stringify(MAINNET_SAMPLE_RECEIPT, null, 2);
+                  setText(sample);
+                  setFilename("sample-receipt.json");
+                  void check(sample);
+                }}
+              >
+                <FileJson size={14} strokeWidth={1.5} aria-hidden="true" />
+                Load sample receipt
+              </button>
+            </div>
             <textarea
               className={`min-h-40 w-full rounded-lg border bg-surface-2 p-3 text-sm ${dragging ? "border-[rgba(212,175,106,0.45)]" : "border-line"}`}
               placeholder="Paste payment receipt JSON here, or upload / drag a .json file..."

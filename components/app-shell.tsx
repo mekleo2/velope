@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BadgeCheck, Coffee, Lock, LockOpen, ScrollText } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BadgeCheck, Coffee, Lock, LockOpen, ScrollText, Smartphone } from "lucide-react";
 import { VelopeMark, VelopeWordmark } from "@/components/brand";
 import { useDiscreet } from "@/components/discreet";
+import { HandoffModal } from "@/components/handoff-modal";
 import { useActivePocket } from "@/components/pocket-mode";
 import { ScanQrButton } from "@/components/scan-qr-button";
 import { WalletHost } from "@/components/wallet-host";
@@ -130,8 +131,9 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
           <p className="truncate text-sm font-medium text-fg">{title[0]}</p>
           <p className="truncate text-xs text-muted">{title[1]}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <ScanQrButton compact />
+          {unlocked ? <HandoffButton /> : null}
           <CafeToggle />
           <span className="tag hidden text-muted md:inline-flex">BSC · 56</span>
           <button type="button" className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line lg:hidden" aria-label="Pocket" onClick={() => setMenu((value) => !value)}>
@@ -164,6 +166,29 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
         })}
       </nav>
     </div>
+  );
+}
+
+function HandoffButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <span className="group relative">
+        <button
+          type="button"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line text-secondary hover:bg-hover hover:text-fg"
+          aria-label="Open on another device"
+          title="Open on phone / another device"
+          onClick={() => setOpen(true)}
+        >
+          <Smartphone size={18} strokeWidth={1.5} />
+        </button>
+        <span role="tooltip" className="pointer-events-none absolute right-0 top-full z-30 mt-2 hidden w-max max-w-[14rem] rounded-lg border border-white/10 bg-[#141619] px-2 py-1 text-left text-xs text-secondary group-focus-within:block group-hover:block">
+          Open on phone / another device
+        </span>
+      </span>
+      {open ? <HandoffModal onClose={() => setOpen(false)} /> : null}
+    </>
   );
 }
 
