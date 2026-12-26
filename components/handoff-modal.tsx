@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { QrFrame } from "@/components/qr-frame";
 import { Card, Field, Notice, Primary } from "@/components/kit";
 import { PassphraseInput } from "@/components/passphrase-field";
@@ -17,6 +18,11 @@ export function HandoffModal({ onClose }: { onClose: () => void }) {
   const [url, setUrl] = useState("");
   const [svg, setSvg] = useState("");
   const [copied, setCopied] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     if (!url) return;
@@ -48,9 +54,11 @@ export function HandoffModal({ onClose }: { onClose: () => void }) {
     }
   }
 
-  return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/70 p-4 sm:items-center" onClick={onClose}>
-      <div className="max-h-[90vh] w-full max-w-lg overflow-auto" onClick={(event) => event.stopPropagation()}>
+  if (!mounted) return null;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/75 p-4 backdrop-blur-sm" onClick={onClose}>
+      <div className="my-auto max-h-[90vh] w-full max-w-md overflow-y-auto" onClick={(event) => event.stopPropagation()}>
         <Card title="Open on another device">
           <p className="text-sm text-secondary">
             The QR holds only a passphrase-encrypted key. The pocket name stays inside the ciphertext. Nothing is sent to a server — the payload lives in the link fragment.
@@ -90,6 +98,7 @@ export function HandoffModal({ onClose }: { onClose: () => void }) {
           <button type="button" className="h-10 text-sm text-secondary hover:text-fg" onClick={onClose}>Close</button>
         </Card>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

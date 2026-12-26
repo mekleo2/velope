@@ -74,6 +74,7 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
   const router = useRouter();
   const pocket = useActivePocket();
   const [menu, setMenu] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const title = TITLES[pathname] ?? ["Velope", "Private pocket"];
   const unlocked = pocket.local.unlocked && Boolean(pocket.local.address);
   const backupNote = unlocked && localBackupCopy(pocket.local).tone === "warn" ? localBackupCopy(pocket.local).text : "";
@@ -133,7 +134,7 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <ScanQrButton compact />
-          {unlocked ? <HandoffButton /> : null}
+          {unlocked ? <HandoffButton onOpen={() => setHandoffOpen(true)} /> : null}
           <CafeToggle />
           <span className="tag hidden text-muted md:inline-flex">BSC · 56</span>
           <button type="button" className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line lg:hidden" aria-label="Pocket" onClick={() => setMenu((value) => !value)}>
@@ -165,30 +166,27 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
           );
         })}
       </nav>
+      {handoffOpen ? <HandoffModal onClose={() => setHandoffOpen(false)} /> : null}
     </div>
   );
 }
 
-function HandoffButton() {
-  const [open, setOpen] = useState(false);
+function HandoffButton({ onOpen }: { onOpen: () => void }) {
   return (
-    <>
-      <span className="group relative">
-        <button
-          type="button"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line text-secondary hover:bg-hover hover:text-fg"
-          aria-label="Open on another device"
-          title="Open on phone / another device"
-          onClick={() => setOpen(true)}
-        >
-          <Smartphone size={18} strokeWidth={1.5} />
-        </button>
-        <span role="tooltip" className="pointer-events-none absolute right-0 top-full z-30 mt-2 hidden w-max max-w-[14rem] rounded-lg border border-white/10 bg-[#141619] px-2 py-1 text-left text-xs text-secondary group-focus-within:block group-hover:block">
-          Open on phone / another device
-        </span>
+    <span className="group relative">
+      <button
+        type="button"
+        className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line text-secondary hover:bg-hover hover:text-fg"
+        aria-label="Open on another device"
+        title="Open on phone / another device"
+        onClick={onOpen}
+      >
+        <Smartphone size={18} strokeWidth={1.5} />
+      </button>
+      <span role="tooltip" className="pointer-events-none absolute right-0 top-full z-30 mt-2 hidden w-max max-w-[14rem] rounded-lg border border-white/10 bg-[#141619] px-2 py-1 text-left text-xs text-secondary group-focus-within:block group-hover:block">
+        Open on phone / another device
       </span>
-      {open ? <HandoffModal onClose={() => setOpen(false)} /> : null}
-    </>
+    </span>
   );
 }
 
