@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { Scanner, type IScannerHandle } from "@yudiel/react-qr-scanner";
 import { BarcodeDetector } from "barcode-detector/ponyfill";
 import { apiGet, messageFrom } from "@/lib/client/api";
 import { parseTokens, ACTIVITY_REFRESH } from "@/lib/client/pocket";
@@ -12,17 +11,13 @@ import { applyLocalSync, peekLocalAddress, peekLocalKey } from "@/lib/client/loc
 import { isSyncQrText, openSyncPackage, SyncInbox, syncApplyMessage } from "@/lib/client/syncQr";
 import type { TokenInfo } from "@/lib/types";
 
-function stopStream(handle: IScannerHandle | null) {
-  handle?.getStream()?.getTracks().forEach((track) => track.stop());
-}
-
 function BrassFinder() {
   return (
-    <div className="pointer-events-none absolute inset-8" aria-hidden="true">
-      <span className="absolute left-0 top-0 h-7 w-7 border-l-2 border-t-2 border-[#D4AF6A]" />
-      <span className="absolute right-0 top-0 h-7 w-7 border-r-2 border-t-2 border-[#D4AF6A]" />
-      <span className="absolute bottom-0 left-0 h-7 w-7 border-b-2 border-l-2 border-[#D4AF6A]" />
-      <span className="absolute bottom-0 right-0 h-7 w-7 border-b-2 border-r-2 border-[#D4AF6A]" />
+    <div className="pointer-events-none absolute inset-3" aria-hidden="true">
+      <span className="absolute left-0 top-0 h-5 w-5 border-l-2 border-t-2 border-[#D4AF6A]/80" />
+      <span className="absolute right-0 top-0 h-5 w-5 border-r-2 border-t-2 border-[#D4AF6A]/80" />
+      <span className="absolute bottom-0 left-0 h-5 w-5 border-b-2 border-l-2 border-[#D4AF6A]/80" />
+      <span className="absolute bottom-0 right-0 h-5 w-5 border-b-2 border-r-2 border-[#D4AF6A]/80" />
     </div>
   );
 }
@@ -39,7 +34,7 @@ function liveDetector() {
   }
 }
 
-function SyncCamera({ onCode, onBlocked, onReady }: { onCode: (value: string) => void; onBlocked: () => void; onReady: () => void }) {
+function SquareCamera({ onCode, onBlocked, onReady }: { onCode: (value: string) => void; onBlocked: (reason: unknown) => void; onReady: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const onCodeRef = useRef(onCode);
   const onBlockedRef = useRef(onBlocked);
@@ -72,29 +67,28 @@ function SyncCamera({ onCode, onBlocked, onReady }: { onCode: (value: string) =>
       if (stop || !video) return;
       const width = video.videoWidth;
       const height = video.videoHeight;
-      if (!width || !height) return;
+      if (!width || !height || !tools.context) return;
       if (!readySent) {
         readySent = true;
         onReadyRef.current();
       }
-      if (!tools.jsQR || !tools.context) return;
+      const side = Math.min(width, height);
+      const sx = (width - side) / 2;
+      const sy = (height - side) / 2;
+      const out = Math.max(side, 640);
+      tools.canvas.width = out;
+      tools.canvas.height = out;
+      tools.context.drawImage(video, sx, sy, side, side, 0, 0, out, out);
       let raw = "";
       if (tools.detector) {
         try {
-          const found = await tools.detector.detect(video);
+          const found = await tools.detector.detect(tools.canvas);
           raw = found.find((item) => item.rawValue)?.rawValue ?? "";
         } catch {
           raw = "";
         }
       }
-      if (!raw) {
-        const side = Math.min(width, height);
-        const sx = Math.floor((width - side) / 2);
-        const sy = Math.floor((height - side) / 2);
-        const out = Math.max(side, 640);
-        tools.canvas.width = out;
-        tools.canvas.height = out;
-        tools.context.drawImage(video, sx, sy, side, side, 0, 0, out, out);
+      if (!raw && tools.jsQR) {
         const image = tools.context.getImageData(0, 0, out, out);
         raw = tools.jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" })?.data ?? "";
       }
@@ -129,8 +123,8 @@ function SyncCamera({ onCode, onBlocked, onReady }: { onCode: (value: string) =>
           });
         };
         frame = window.requestAnimationFrame(loop);
-      } catch {
-        if (!stop) onBlockedRef.current();
+      } catch (reason) {
+        if (!stop) onBlockedRef.current(reason);
       }
     }
     void run();
@@ -141,17 +135,11 @@ function SyncCamera({ onCode, onBlocked, onReady }: { onCode: (value: string) =>
     };
   }, []);
 
-  return (
-    <>
-      <video ref={videoRef} className="aspect-square w-full bg-black object-cover" muted playsInline autoPlay />
-      <BrassFinder />
-    </>
-  );
+  return <video ref={videoRef} className="absolute inset-0 h-full w-full object-cover" muted playsInline autoPlay />;
 }
 
 export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => void; mode?: "payment" | "sync" }) {
   const router = useRouter();
-  const scanner = useRef<IScannerHandle>(null);
   const tokensRef = useRef<TokenInfo[]>([]);
   const doneRef = useRef(false);
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
@@ -166,13 +154,8 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
   const openingRef = useRef(false);
 
   useEffect(() => {
-    return () => stopStream(scanner.current);
-  }, []);
-
-  useEffect(() => {
     if (mode !== "payment") return;
     let active = true;
-    const handle = scanner.current;
     apiGet("/api/tokens")
       .then((payload) => {
         if (active) setTokens(parseTokens(payload));
@@ -182,7 +165,6 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
       });
     return () => {
       active = false;
-      stopStream(handle);
     };
   }, [mode]);
 
@@ -197,7 +179,6 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      stopStream(scanner.current);
       onClose();
     };
     window.addEventListener("keydown", onKey);
@@ -232,7 +213,6 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
     }
     setDone(true);
     doneRef.current = true;
-    stopStream(scanner.current);
     const params = new URLSearchParams();
     params.set("to", parsed.recipient);
     if (parsed.tokenSymbol) params.set("token", parsed.tokenSymbol);
@@ -273,7 +253,6 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
       window.dispatchEvent(new Event(ACTIVITY_REFRESH));
       doneRef.current = true;
       setDone(true);
-      stopStream(scanner.current);
       setTwoWay(true);
       setSyncNote(`${syncApplyMessage(result)} Show a sync QR on this device and scan it on the other one so both sides match.`);
     } catch (reason) {
@@ -336,49 +315,32 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
       role="dialog"
       aria-modal="true"
       aria-label={mode === "sync" ? "Scan sync QR" : "Scan QR"}
-      onClick={() => {
-        stopStream(scanner.current);
-        onClose();
-      }}
+      onClick={onClose}
     >
       <div className="grid max-h-[90dvh] w-full max-w-md gap-3 overflow-y-auto rounded-xl border border-white/10 bg-[#141619] p-4" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-base font-medium">{mode === "sync" ? "Scan sync QR" : "Scan QR"}</h2>
-          <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => { stopStream(scanner.current); onClose(); }}>
+          <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={onClose}>
             Close
           </button>
         </div>
-        <div className="relative overflow-hidden rounded-xl border border-white/10 bg-black">
+        <div className="relative mx-auto aspect-square w-full max-w-[320px] overflow-hidden rounded-xl border border-white/10 bg-black">
           {done || cameraError ? (
-            <div className="flex min-h-56 items-center justify-center p-4 text-center text-sm text-muted">
+            <div className="flex h-full w-full items-center justify-center p-4 text-center text-sm text-muted">
               {cameraError || syncNote || "Camera stopped."}
             </div>
-          ) : mode === "sync" ? (
-            <SyncCamera
-              onCode={(raw) => finish(raw)}
-              onBlocked={() => setCameraError("Camera permission was denied or no camera is available. Upload a QR image instead.")}
-              onReady={() => setCameraReady(true)}
-            />
           ) : (
             <>
-              <Scanner
-                ref={scanner}
-                formats={["qr_code"]}
-                constraints={{ facingMode: { ideal: "environment" } }}
-                components={{ finder: false }}
-                sound={false}
-                onScan={(codes) => {
-                  const raw = codes[0]?.rawValue;
-                  if (raw) finish(raw);
-                }}
-                onError={(scannerError) => {
-                  const blocked = scannerError.kind === "permission-denied" || scannerError.kind === "no-camera" || scannerError.kind === "in-use" || scannerError.kind === "insecure-context" || scannerError.kind === "unsupported" || scannerError.kind === "security";
-                  if (!blocked) return;
-                  stopStream(scanner.current);
-                  setCameraError(scannerError.kind === "in-use"
+              <SquareCamera
+                onCode={(raw) => finish(raw)}
+                onBlocked={(reason) => {
+                  const name = reason instanceof DOMException ? reason.name : "";
+                  const busy = name === "NotReadableError" || name === "TrackStartError";
+                  setCameraError(busy
                     ? "The camera is in use by another app. Upload a QR image instead."
                     : "Camera permission was denied or no camera is available. Upload a QR image instead.");
                 }}
+                onReady={() => setCameraReady(true)}
               />
               <BrassFinder />
             </>
@@ -431,7 +393,6 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
                 type="button"
                 className="h-10 rounded-lg bg-accent px-3 text-sm font-medium text-accent-ink hover:bg-accent-hover"
                 onClick={() => {
-                  stopStream(scanner.current);
                   onClose();
                   window.dispatchEvent(new Event("velope-open-sync-qr"));
                 }}

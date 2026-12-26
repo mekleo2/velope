@@ -1,12 +1,48 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Primary } from "@/components/kit";
 import { CashLinkActions } from "@/components/cash-link-actions";
 import { formatPretty, formatUnits, quoteSpend } from "@/lib/client/pocket";
 import { feeSummary } from "@/lib/client/suite";
 import type { QuoteEnvelope } from "@/lib/types";
+
+function Kv({ label, children, mono = false }: { label: string; children: ReactNode; mono?: boolean }) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <dt className="shrink-0 text-secondary">{label}</dt>
+      <dd className={`min-w-0 break-words text-right ${mono ? "discreet font-mono tabular-nums" : ""}`}>{children}</dd>
+    </div>
+  );
+}
+
+function Amount({ children }: { children: ReactNode }) {
+  return <span className="whitespace-nowrap">{children}</span>;
+}
+
+function FeeReadout({ text }: { text: string }) {
+  return (
+    <>
+      {text.split("\n").map((line) => {
+        const gap = line.lastIndexOf(" ");
+        const tail = gap >= 0 ? line.slice(gap + 1) : "";
+        const amount = tail.includes("\u00a0");
+        return (
+          <span key={line} className="block">
+            {amount ? (
+              <>
+                {line.slice(0, gap)} <Amount>{tail}</Amount>
+              </>
+            ) : (
+              line
+            )}
+          </span>
+        );
+      })}
+    </>
+  );
+}
 
 function humanFormatted(value: string | undefined) {
   if (!value || (/^\d+$/.test(value) && value.length > 8)) return "";
@@ -189,27 +225,23 @@ export function QuotePreview({
   const minimum = humanAtomic(quote?.quote?.minAmountOut, toDecimals);
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" onClick={() => dismiss?.()}>
-      <div className="w-full max-w-lg rounded-xl border border-white/10 bg-[#141619] p-5" role="dialog" aria-modal="true" aria-label={signing ? "Signing and sending" : "Review before signing"} onClick={(event) => event.stopPropagation()}>
+      <div className="w-full max-w-lg overflow-x-hidden rounded-xl border border-white/10 bg-[#141619] p-5" role="dialog" aria-modal="true" aria-label={signing ? "Signing and sending" : "Review before signing"} onClick={(event) => event.stopPropagation()}>
         <h2 className="text-xl font-medium">{signing ? "Signing & sending…" : "Review before signing"}</h2>
         {batch ? (
           <div className="mt-4 grid gap-3 text-sm">
             <dl className="grid gap-2">
-              <div className="flex justify-between gap-3">
-                <dt className="text-secondary">Recipients</dt>
-                <dd className="font-mono tabular-nums">{batch.count}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-secondary">Total spend</dt>
-                <dd className="discreet text-right font-mono tabular-nums">{batch.spend}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-secondary">Total estimated receive</dt>
-                <dd className="discreet text-right font-mono tabular-nums">{batch.receive}</dd>
-              </div>
-              <div className="flex items-start justify-between gap-3">
-                <dt className="text-secondary">Total fees</dt>
-                <dd className="whitespace-nowrap text-right">{batch.fees}</dd>
-              </div>
+              <Kv label="Recipients" mono>
+                <Amount>{batch.count}</Amount>
+              </Kv>
+              <Kv label="Total spend" mono>
+                <Amount>{batch.spend}</Amount>
+              </Kv>
+              <Kv label="Total estimated receive" mono>
+                <Amount>{batch.receive}</Amount>
+              </Kv>
+              <Kv label="Total fees">
+                <FeeReadout text={batch.fees} />
+              </Kv>
             </dl>
             <ul className="grid gap-1 font-mono text-xs">
               {batch.lines.map((line) => <li key={line} className="break-all">{line}</li>)}
@@ -218,28 +250,21 @@ export function QuotePreview({
           </div>
         ) : (
           <dl className="mt-4 grid gap-2 text-sm">
-            <div className="flex justify-between gap-3">
-              <dt className="text-secondary">{spendLabel}</dt>
-              <dd className="discreet whitespace-nowrap text-right font-mono tabular-nums">{spend ? `${spend} ${fromSymbol}` : fromSymbol}</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-secondary">Estimated receive</dt>
-              <dd className="discreet whitespace-nowrap text-right font-mono tabular-nums">{estimated ? `~${estimated} ${toSymbol}` : toSymbol}</dd>
-            </div>
+            <Kv label={spendLabel} mono>
+              <Amount>{spend ? `${spend} ${fromSymbol}` : fromSymbol}</Amount>
+            </Kv>
+            <Kv label="Estimated receive" mono>
+              <Amount>{estimated ? `~${estimated} ${toSymbol}` : toSymbol}</Amount>
+            </Kv>
             {minimum ? (
-              <div className="flex justify-between gap-3">
-                <dt className="text-secondary">Minimum receive</dt>
-                <dd className="discreet whitespace-nowrap text-right font-mono tabular-nums">{minimum} {toSymbol}</dd>
-              </div>
+              <Kv label="Minimum receive" mono>
+                <Amount>{minimum} {toSymbol}</Amount>
+              </Kv>
             ) : null}
-            <div className="flex items-start justify-between gap-3">
-              <dt className="shrink-0 text-secondary">Fees</dt>
-              <dd className="whitespace-nowrap text-right">{feeSummary(quote, { fromSymbol, toSymbol, fromDecimals, toDecimals })}</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-secondary">Refunds</dt>
-              <dd className="text-right">Return to pocket</dd>
-            </div>
+            <Kv label="Fees">
+              <FeeReadout text={feeSummary(quote, { fromSymbol, toSymbol, fromDecimals, toDecimals })} />
+            </Kv>
+            <Kv label="Refunds">Return to pocket</Kv>
           </dl>
         )}
         {hygiene ? <p className={`mt-2 text-sm ${hygiene.level === "warn" ? "text-accent" : "text-ok"}`}>{hygiene.text}</p> : null}

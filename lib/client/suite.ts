@@ -172,7 +172,7 @@ export function hygieneCheck(rows: Array<{ kind: string; createdAt: string; amou
 }
 
 export function feeLine() {
-  return "Velope app fee: 0% (no appFees requested). 1Click quote includes solver spread and network fee.";
+  return "Velope: 0%. Network fee is included in the quote.";
 }
 
 function feeAmount(raw: string | undefined, decimals: number | undefined, symbol: string) {
@@ -188,13 +188,13 @@ export function feeSummary(
   const inner = quote?.quote as { withdrawFee?: string; refundFee?: string } | undefined;
   const toDecimals = quoteDecimals(quote, "out", options?.toDecimals);
   const fromDecimals = quoteDecimals(quote, "in", options?.fromDecimals);
-  const bits = ["Velope app fee: 0% (no appFees requested)"];
+  const lines = ["Velope: 0%"];
   const withdrawText = feeAmount(inner?.withdrawFee, toDecimals, options?.toSymbol || "");
   const refundText = feeAmount(inner?.refundFee, fromDecimals, options?.fromSymbol || "");
-  if (withdrawText) bits.push(`withdraw ${withdrawText}`);
-  if (refundText) bits.push(`refund ${refundText}`);
-  if (!withdrawText && !refundText) bits.push("1Click quote includes solver spread/network fee");
-  return bits.join(" · ");
+  if (withdrawText) lines.push(`Withdraw: ${withdrawText}`);
+  if (refundText) lines.push(`Refund: ${refundText}`);
+  if (!withdrawText && !refundText) lines.push("Included in the quote");
+  return lines.join("\n");
 }
 
 export function batchFeeLine(
@@ -222,12 +222,13 @@ export function batchFeeLine(
       sawRefund = true;
     }
   }
-  const parts: string[] = [];
+  const lines = ["Velope: 0%"];
   const withdrawText = feeAmount(sawWithdraw ? withdraw.toString() : "", toDecimals, options?.toSymbol || "");
   const refundText = feeAmount(sawRefund ? refund.toString() : "", fromDecimals, options?.fromSymbol || "");
-  if (withdrawText) parts.push(withdrawText);
-  if (refundText) parts.push(`refund ${refundText}`);
-  return parts.join(" · ") || "Included in the quote";
+  if (withdrawText) lines.push(`Withdraw: ${withdrawText}`);
+  if (refundText) lines.push(`Refund: ${refundText}`);
+  if (!withdrawText && !refundText) lines.push("Included in the quote");
+  return lines.join("\n");
 }
 
 export type InvoicePayload = {
