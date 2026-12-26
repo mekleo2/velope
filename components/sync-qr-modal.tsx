@@ -72,7 +72,7 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
     if (!playing || images.length < 2) return;
     const timer = window.setInterval(() => {
       setIndex((value) => (value + 1) % images.length);
-    }, 1000);
+    }, 950);
     return () => window.clearInterval(timer);
   }, [playing, images.length]);
 
@@ -102,9 +102,9 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
           </p>
         ) : null}
         {txCount > 0 ? <p className="text-xs text-muted">Compact records only — full receipts stay in .vpvault.</p> : null}
-        <div className="flex min-h-56 items-center justify-center rounded-xl bg-white p-3">
+        <div className="flex min-h-56 items-center justify-center rounded-xl bg-white p-4">
           {images[index] ? (
-            <img src={images[index]} alt={`Encrypted sync QR, part ${index + 1} of ${images.length}`} className="h-auto w-full max-w-[340px]" draggable={false} />
+            <img src={images[index]} alt={`Encrypted sync QR, frame ${index + 1} of ${images.length}`} className="h-auto w-full max-w-[340px]" draggable={false} />
           ) : (
             <p className="px-4 text-center text-sm text-[#3a3428]">{error ? "Could not build a sync code." : "Encrypting on this device…"}</p>
           )}
@@ -130,7 +130,7 @@ export function SyncQrModal({ onClose }: { onClose: () => void }) {
         ) : parts.length > 1 ? (
           <>
             <p className="text-sm text-secondary" aria-live="polite">
-              Hold camera steady — capturing automatically (Part {index + 1} of {parts.length})
+              Frame {index + 1} of {parts.length}
             </p>
             <div className="flex flex-wrap gap-2">
               <button type="button" className="h-10 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={() => setIndex((value) => (value - 1 + parts.length) % parts.length)}>

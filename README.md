@@ -67,13 +67,14 @@ Production environment:
 | `BSC_PROOF_RPC_URL` | Yes for proof | NodeReal, Ankr, or another non-dataseed BSC endpoint. |
 | `BSCSCAN_API_KEY` | No | Fallback proof reader via Etherscan v2, chain id 56. |
 | `NEXT_PUBLIC_ENABLE_DEBUG` | Keep `false` | Opens `/debug` and `/api/quote/probe` only when `true` and `NODE_ENV` is not `production`. Production always returns 404. |
+| `NEXT_PUBLIC_ENABLE_LIMIT_ORDERS` | Keep unset | Shows the Limit Orders tab on `/swap` only when exactly `true`. Left off unless 1Click funding leaves `AWAITING_DEPOSIT`. |
 | `MCP_AUTH_TOKEN` | No | Bearer token for `/api/mcp`. If unset, the route returns 503. |
 
 `npm run build` typechecks, then builds.
 
 ## What it does not do
 
-No zero-knowledge claim. No promise that the public chain or the 1Click operator is blind. No DCA scheduler. No batch above 10 signatures. No invite-only account-history API. Limit orders use 1Click `LIMIT` and appear only when that partner key is allowed to call `/v0/orders`.
+No zero-knowledge claim. No promise that the public chain or the 1Click operator is blind. No DCA scheduler. No batch above 10 signatures. No invite-only account-history API. Limit orders use 1Click `LIMIT` and stay hidden unless `NEXT_PUBLIC_ENABLE_LIMIT_ORDERS=true`.
 
 ## How Encrypted Sync QR Works & Data Capacity
 
@@ -81,5 +82,5 @@ Sync QR is a zero-server copy of compact pocket state. Nothing is uploaded, and 
 
 - **Keying.** HKDF-SHA-256 with `salt: "velope:sync-qr:v1"` and `info: <pocketAddress>`, then `deflate-raw`, then AES-256-GCM. The additional data is bound to the address and the payload is prefixed `vpsync1:`. The frame never includes the private key or the passphrase.
 - **What moves.** Balances are not copied; they are read from the protocol when the pocket unlocks. Sync QR carries compact transaction summaries, memos, contacts, and backup state. Full raw 1Click receipt JSON stays on the originating device and in the v3 `.vpvault`. Applying a code is a non-destructive two-way merge: local receipts that are not in the code are kept.
-- **Capacity.** QR error correction is level L. One frame holds about 1,050 characters (around QR Version 23). A typical pocket — about 10–20 transactions plus contacts — fits in one static frame. Larger histories fall back to multiple frames, plus **Copy sync code**, plus merging a `.vpvault` file.
+- **Capacity.** QR error correction is level L. Each frame is about 320–360 characters (QR Version 11–13) so an iPhone camera can read it off a laptop screen. Multi-frame codes are normal once history grows; the scanner assembles every frame. There is also **Copy this frame**, plus a `.vpvault` file for the full receipt set.
 

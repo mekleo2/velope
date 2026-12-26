@@ -27,6 +27,99 @@ function BrassFinder() {
   );
 }
 
+type LiveDetector = { detect: (source: CanvasImageSource) => Promise<Array<{ rawValue?: string }>> };
+
+function liveDetector() {
+  const Barcode = (globalThis as { BarcodeDetector?: new (options: { formats: string[] }) => LiveDetector }).BarcodeDetector;
+  if (!Barcode) return null;
+  try {
+    return new Barcode({ formats: ["qr_code"] });
+  } catch {
+    return null;
+  }
+}
+
+function SyncCamera({ onCode, onBlocked }: { onCode: (value: string) => void; onBlocked: () => void }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const onCodeRef = useRef(onCode);
+  const onBlockedRef = useRef(onBlocked);
+  onCodeRef.current = onCode;
+  onBlockedRef.current = onBlocked;
+
+  useEffect(() => {
+    const video = videoRef.current;
+    let stop = false;
+    let timer = 0;
+    let stream: MediaStream | null = null;
+    async function run() {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+        });
+        if (stop || !video) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        video.srcObject = stream;
+        await video.play();
+        const native = liveDetector();
+        const jsQR = (await import("jsqr")).default;
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        const tick = async () => {
+          if (stop || !video || !context) return;
+          const width = video.videoWidth;
+          const height = video.videoHeight;
+          let raw = "";
+          if (width && height) {
+            if (native) {
+              try {
+                const found = await native.detect(video);
+                raw = found.find((item) => item.rawValue)?.rawValue ?? "";
+              } catch {
+                raw = "";
+              }
+            }
+            if (!raw) {
+              const crop = 0.72;
+              const cw = Math.max(1, Math.floor(width * crop));
+              const ch = Math.max(1, Math.floor(height * crop));
+              canvas.width = cw;
+              canvas.height = ch;
+              context.drawImage(video, Math.floor((width - cw) / 2), Math.floor((height - ch) / 2), cw, ch, 0, 0, cw, ch);
+              const image = context.getImageData(0, 0, cw, ch);
+              raw = jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" })?.data ?? "";
+            }
+          }
+          if (raw) onCodeRef.current(raw);
+          if (!stop) timer = window.setTimeout(() => void tick(), 140);
+        };
+        void tick();
+      } catch {
+        if (!stop) onBlockedRef.current();
+      }
+    }
+    void run();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+      stream?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
+
+  return (
+    <>
+      <video ref={videoRef} className="aspect-video w-full bg-black object-cover" muted playsInline autoPlay />
+      <BrassFinder />
+    </>
+  );
+}
+
 export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => void; mode?: "payment" | "sync" }) {
   const router = useRouter();
   const scanner = useRef<IScannerHandle>(null);
@@ -34,7 +127,7 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
   const doneRef = useRef(false);
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [error, setError] = useState("");
-  const [syncNote, setSyncNote] = useState("");
+  const [syncNote, setSyncNote] = useState(mode === "sync" ? "Point at Sync QR..." : "");
   const [twoWay, setTwoWay] = useState(false);
   const [paste, setPaste] = useState("");
   const [cameraError, setCameraError] = useState("");
@@ -139,7 +232,7 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
     }
     setError("");
     if (!step.packed) {
-      setSyncNote(`Sync code ${step.got} of ${step.count}. Keep the camera on the other screen.`);
+      setSyncNote(`Captured ${step.got} of ${step.count} frames ✓`);
       return;
     }
     openingRef.current = true;
@@ -165,10 +258,37 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
     setError("");
     try {
       const bitmap = await createImageBitmap(file);
-      const detector = new BarcodeDetector({ formats: ["qr_code"] });
-      const found = await detector.detect(bitmap);
+      let raw = "";
+      if (mode === "sync") {
+        const native = liveDetector();
+        if (native) {
+          try {
+            const found = await native.detect(bitmap);
+            raw = found.find((item) => item.rawValue)?.rawValue ?? "";
+          } catch {
+            raw = "";
+          }
+        }
+        if (!raw) {
+          const canvas = document.createElement("canvas");
+          const crop = 0.85;
+          const cw = Math.max(1, Math.floor(bitmap.width * crop));
+          const ch = Math.max(1, Math.floor(bitmap.height * crop));
+          canvas.width = cw;
+          canvas.height = ch;
+          const context = canvas.getContext("2d", { willReadFrequently: true });
+          if (!context) throw new Error("unreadable");
+          context.drawImage(bitmap, Math.floor((bitmap.width - cw) / 2), Math.floor((bitmap.height - ch) / 2), cw, ch, 0, 0, cw, ch);
+          const image = context.getImageData(0, 0, cw, ch);
+          const jsQR = (await import("jsqr")).default;
+          raw = jsQR(image.data, image.width, image.height)?.data ?? "";
+        }
+      } else {
+        const detector = new BarcodeDetector({ formats: ["qr_code"] });
+        const found = await detector.detect(bitmap);
+        raw = found[0]?.rawValue ?? "";
+      }
       bitmap.close();
-      const raw = found[0]?.rawValue;
       if (!raw) {
         setError("No QR code was found in that image.");
         return;
@@ -202,6 +322,11 @@ export function QrScannerModal({ onClose, mode = "payment" }: { onClose: () => v
             <div className="flex min-h-56 items-center justify-center p-4 text-center text-sm text-muted">
               {cameraError || syncNote || "Camera stopped."}
             </div>
+          ) : mode === "sync" ? (
+            <SyncCamera
+              onCode={(raw) => finish(raw)}
+              onBlocked={() => setCameraError("Camera permission was denied or no camera is available. Upload a QR image instead.")}
+            />
           ) : (
             <>
               <Scanner

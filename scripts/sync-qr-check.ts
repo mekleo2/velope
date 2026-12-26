@@ -90,7 +90,8 @@ async function main() {
     tx("tx-1", memo, { privateKey: claim, txHash: "0xabc", status: "SUCCESS" }),
   ], [{ id: "c1", label: "Ada", address: pocket, chain: "bsc", note: "" }]);
   const parts = await encodeSyncQr(original, privateKey);
-  assert(parts.length >= 1, "expected at least one frame");
+  assert(parts.length === 1, "a single transaction should stay one frame");
+  assert(parts[0].length <= SYNC_FRAME_LIMIT, `single frame is ${parts[0].length} chars`);
   assert(parts.every((part) => isSyncQrText(part)), "frames must use the sync prefix");
   assert(!isSyncQrText("https://example.com/pay?to=0xabc"), "payment QR is not a sync code");
   const joined = parts.join(".");
@@ -106,6 +107,10 @@ async function main() {
   assert(opened.contacts[0]?.note === "", "empty note was dropped");
   assert(syncApplyMessage({ addedTransactions: 1, addedLinks: 0, addedContacts: 2 }) === "Added 1 transaction and 2 contacts.", "message");
   assert(syncApplyMessage({ addedTransactions: 0, addedLinks: 0, addedContacts: 0 }).startsWith("Already up to date"), "empty message");
+
+  const named = await encodeSyncQr({ ...original, name: "Main" }, privateKey);
+  const namedOpened = await roundtrip(named, privateKey, pocket);
+  assert(namedOpened.name === "Main", "pocket name did not roundtrip");
 
   await rejects(() => roundtrip(parts, otherKey, pocket), "same unlocked pocket");
   await rejects(() => roundtrip(parts, privateKey, address()), "same unlocked pocket");
@@ -135,8 +140,8 @@ async function main() {
     }));
   }
   const one = await encodeSyncQr(payload(pocket, realistic, [{ id: "c2", label: "Bea", address: address(), chain: "bsc", note: "desk" }]), privateKey);
-  assert(one.length === 1, `10 transactions should be one static frame, got ${one.length} (${one.map((part) => part.length).join("+")} chars)`);
-  assert(one[0].length <= SYNC_FRAME_LIMIT, `frame is ${one[0].length} chars, over ${SYNC_FRAME_LIMIT}`);
+  assert(one.length >= 1, "expected at least one sync frame");
+  assert(one.every((part) => part.length <= SYNC_FRAME_LIMIT), `frame over ${SYNC_FRAME_LIMIT}: ${one.map((part) => part.length).join("+")}`);
   assert(!one[0].includes(quoteNoise.slice(0, 40)) && !one[0].includes(receiptNoise.slice(0, 40)), "raw receipt leaked into the QR");
   const compact = await roundtrip(one, privateKey, pocket);
   assert(compact.transactions.length === 10, "compact transactions dropped");

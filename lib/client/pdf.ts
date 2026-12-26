@@ -42,10 +42,31 @@ export function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-export function vaultDownloadName(address?: string | null) {
-  const hex = (address ?? "").replace(/^0x/i, "").slice(0, 4).toLowerCase() || "key";
-  const day = new Date().toISOString().slice(0, 10);
-  return `velope-${hex}-${day}.vpvault`;
+function fileSlug(name?: string | null) {
+  return (name ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 12)
+    .replace(/-+$/g, "");
+}
+
+function fileStamp(now = new Date()) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${String(now.getFullYear()).slice(2)}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+}
+
+export function vaultDownloadName(address?: string | null, pocketName?: string | null) {
+  const slug = fileSlug(pocketName);
+  const hex = (address ?? "").replace(/^0x/i, "").slice(0, 4).toLowerCase();
+  const base = slug || (hex ? `vp-${hex}` : "vp");
+  return `${base}-${fileStamp()}.vpvault`;
+}
+
+export function receiptDownloadName(pocketName?: string | null, txHash?: string | null) {
+  const slug = fileSlug(pocketName);
+  const tx4 = (txHash ?? "").replace(/^0x/i, "").slice(-4).toLowerCase().replace(/[^a-z0-9]/g, "") || "tx";
+  return `${slug || "vp"}-rcpt-${fileStamp()}-${tx4}.json`;
 }
 
 export async function offerVaultFile(payload: unknown, filename = "velope.vpvault") {

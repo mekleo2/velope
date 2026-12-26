@@ -126,12 +126,14 @@ export async function pocketStateHash(plain: {
   contacts: ContactRecord[];
   activity: ActivityRecord[];
   links: ActivityRecord[];
+  name?: string;
 }) {
   const body = stable({
     activity: [...plain.activity].sort((left, right) => left.id.localeCompare(right.id)),
     address: plain.address.toLowerCase(),
     contacts: [...plain.contacts].sort((left, right) => contactKey(left).localeCompare(contactKey(right)) || left.id.localeCompare(right.id)),
     links: [...plain.links].sort((left, right) => left.id.localeCompare(right.id)),
+    ...(plain.name ? { name: plain.name } : {}),
     privateKeyHex: plain.privateKeyHex.toLowerCase(),
   });
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));

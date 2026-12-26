@@ -16,8 +16,8 @@ import { copyText } from "@/components/feedback";
 import { Field, Notice, Primary, Segmented, Shell, inputClass } from "@/components/kit";
 import { apiGet, messageFrom } from "@/lib/client/api";
 import { passphraseAccepted } from "@/lib/client/passphrase";
-import { exportLocalVault, listLocalActivity, listLocalContacts, listLocalLinks, peekLocalKey, saveLocalActivity, saveLocalContact, saveLocalLink } from "@/lib/client/localPocket";
-import { buildReceiptPdf, downloadBlob, offerVaultFile, vaultDownloadName } from "@/lib/client/pdf";
+import { exportLocalVault, listLocalActivity, listLocalContacts, listLocalLinks, peekLocalKey, renameLocalPocket, saveLocalActivity, saveLocalContact, saveLocalLink } from "@/lib/client/localPocket";
+import { buildReceiptPdf, downloadBlob, offerVaultFile, receiptDownloadName, vaultDownloadName } from "@/lib/client/pdf";
 import { cashPhase, cashPhaseLabel, type CashPhase } from "@/lib/client/history";
 import { localBackupCopy } from "@/lib/client/pocketSync";
 import { PAYOUT_CHAINS } from "@/lib/client/suite";
@@ -110,6 +110,8 @@ export default function ActivityPage() {
   const [revealed, setRevealed] = useState("");
   const [syncOpen, setSyncOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+  const [nameDraft, setNameDraft] = useState(pocket.local.name ?? "");
   const discreet = useDiscreet();
   const exportReady = passphraseAccepted(exportPass) && exportPass === exportAgain;
 
@@ -122,6 +124,10 @@ export default function ActivityPage() {
   useEffect(() => {
     if (discreet.on) hidePasswords();
   }, [discreet.on]);
+
+  useEffect(() => {
+    setNameDraft(pocket.local.name ?? "");
+  }, [pocket.local.name]);
 
   async function settle(
     activity: ActivityRecord[],
@@ -190,8 +196,10 @@ export default function ActivityPage() {
   }
 
   useEffect(() => {
-    if (!address && pocket.mode === "external") return;
+    let active = true;
+    setHydrated(false);
     async function load() {
+      try {
       if (pocket.mode === "local") {
         if (!pocket.local.unlocked) return;
         const activity = listLocalActivity();
@@ -216,13 +224,27 @@ export default function ActivityPage() {
         (record) => saveActivity(signature, account, record),
         (record) => saveCashLink(signature, account, record),
       );
+      } catch (reason) {
+        if (active) setError(messageFrom(reason));
+      } finally {
+        if (active) setHydrated(true);
+      }
     }
-    void load().catch((reason) => setError(messageFrom(reason)));
+    if (!address && pocket.mode === "external") {
+      setHydrated(true);
+      return;
+    }
+    void load();
     const onRefresh = () => {
-      void load().catch((reason) => setError(messageFrom(reason)));
+      void load().catch((reason) => {
+        if (active) setError(messageFrom(reason));
+      });
     };
     window.addEventListener(ACTIVITY_REFRESH, onRefresh);
-    return () => window.removeEventListener(ACTIVITY_REFRESH, onRefresh);
+    return () => {
+      active = false;
+      window.removeEventListener(ACTIVITY_REFRESH, onRefresh);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address, pocket.mode, pocket.local.unlocked]);
 
@@ -236,7 +258,8 @@ export default function ActivityPage() {
       signedQuote: record.signedQuote ?? null,
       signedStatus: record.statusPayload ?? null,
     };
-    downloadBlob(new Blob([JSON.stringify(body, null, 2)], { type: "application/json" }), "payment-receipt.json");
+    const receiptName = receiptDownloadName(pocket.local.name, record.txHash);
+    downloadBlob(new Blob([JSON.stringify(body, null, 2)], { type: "application/json" }), receiptName);
     downloadBlob(
       buildReceiptPdf([
         "Velope payment receipt",
@@ -246,7 +269,7 @@ export default function ActivityPage() {
         "Signed 1Click payload follows in the JSON download.",
         "No other pocket activity is included.",
       ]),
-      "payment-receipt.pdf",
+      receiptName.replace(/\.json$/, ".pdf"),
     );
   }
 
@@ -254,7 +277,7 @@ export default function ActivityPage() {
     hidePasswords();
     try {
       const file = await exportLocalVault(true);
-      await offerVaultFile(file, vaultDownloadName(pocket.address ?? pocket.local.address));
+      await offerVaultFile(file, vaultDownloadName(pocket.address ?? pocket.local.address, pocket.local.name));
     } catch (reason) {
       setError(messageFrom(reason));
     }
@@ -284,7 +307,11 @@ export default function ActivityPage() {
                 <p className="text-sm text-secondary">History, memos, and signed 1Click payloads stay in encrypted browser storage.</p>
                 {!address && pocket.mode === "external" ? <Notice>Connect the wallet that unlocked the pocket.</Notice> : null}
                 {pocket.mode === "local" && !pocket.local.unlocked ? <Notice>Unlock the private pocket to see activity saved on this device.</Notice> : null}
-                {rows.length === 0 ? <p className="text-sm text-secondary">No local activity yet.</p> : null}
+                {pocket.mode === "local" && !pocket.local.unlocked ? null : !hydrated ? (
+                  <p className="text-sm text-secondary">Loading activity...</p>
+                ) : rows.length === 0 ? (
+                  <p className="text-sm text-secondary">No local activity yet.</p>
+                ) : null}
                 <ul className="grid gap-2">
                   {rows.map((row) => {
                     const tone = statusTone(row.status);
@@ -415,6 +442,22 @@ export default function ActivityPage() {
                   </p>
                 </div>
                 {pocket.mode === "local" ? <p className={`text-sm ${backup.tone === "ok" ? "text-ok" : "text-warn"}`}>{backup.text}</p> : null}
+                {pocket.mode === "local" && pocket.local.unlocked ? (
+                  <Field label="Pocket name">
+                    <div className="flex gap-2">
+                      <input id="pocket-name" name="pocketName" maxLength={24} className={inputClass} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} placeholder="Optional, 24 characters" />
+                      <button
+                        type="button"
+                        className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
+                        onClick={() => {
+                          void renameLocalPocket(nameDraft).catch((reason) => setError(messageFrom(reason)));
+                        }}
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </Field>
+                ) : null}
                 {pocket.mode === "local" ? (
                   <div className="flex flex-wrap gap-2">
                     <button type="button" className="inline-flex h-10 items-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover" onClick={() => void downloadPocketVault()}>
@@ -459,7 +502,7 @@ export default function ActivityPage() {
                           return;
                         }
                         const file = await exportVault(signature, address.toLowerCase(), exportPass);
-                        downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), vaultDownloadName(address));
+                        downloadBlob(new Blob([JSON.stringify(file)], { type: "application/json" }), vaultDownloadName(address, pocket.local.name));
                       }}>
                         Export .vpvault
                       </button>

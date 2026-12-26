@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAccount, useSignMessage } from "wagmi";
 import { Card, Field, Notice, Primary } from "@/components/ui";
+import { inputClass } from "@/components/kit";
 import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
 import { VaultFilePicker, BackupConfirmButton, type VaultBackup } from "@/components/vault-file";
 import { useDiscreet } from "@/components/discreet";
@@ -278,7 +279,7 @@ export function PocketControls() {
                     setDownloaded(true);
                     void run(async () => {
                       const file = await exportLocalVault();
-                      await offerVaultFile(file, vaultDownloadName(pocket.address ?? pocket.local.address));
+                      await offerVaultFile(file, vaultDownloadName(pocket.address ?? pocket.local.address, pocket.local.name));
                     });
                   }}
                 >
@@ -409,6 +410,7 @@ function CreatePocketForm({ onDone }: { onDone: () => void }) {
   const pocket = useActivePocket();
   const [passphrase, setPassphrase] = useState("");
   const [again, setAgain] = useState("");
+  const [pocketName, setPocketName] = useState("");
   const [ack, setAck] = useState(false);
   const [error, setError] = useState("");
   const fields = useHiddenPassphrase();
@@ -418,7 +420,7 @@ function CreatePocketForm({ onDone }: { onDone: () => void }) {
     fields.hide();
     setError("");
     try {
-      await createLocalPocket(passphrase);
+      await createLocalPocket(passphrase, pocketName);
       setPassphrase("");
       setAgain("");
       pocket.choose("local");
@@ -442,6 +444,9 @@ function CreatePocketForm({ onDone }: { onDone: () => void }) {
           Replace the private pocket saved in this browser. This does not delete a .vpvault file you already downloaded.
         </label>
       ) : null}
+      <Field label="Pocket name (optional)">
+        <input id="pocket-name" name="pocketName" maxLength={24} className={inputClass} value={pocketName} onChange={(event) => setPocketName(event.target.value)} placeholder="Main" />
+      </Field>
       <Field label="Passphrase">
         <PassphraseInput value={passphrase} onChange={setPassphrase} shown={fields.shown} onToggle={() => fields.setShown((value) => !value)} />
         <PassphraseChecklist value={passphrase} />
@@ -596,7 +601,7 @@ export function LocalBackupPanel() {
           setDownloaded(true);
           void run(async () => {
             const file = await exportLocalVault();
-            await offerVaultFile(file, vaultDownloadName(pocket.address ?? pocket.local.address));
+            await offerVaultFile(file, vaultDownloadName(pocket.address ?? pocket.local.address, pocket.local.name));
           });
         }}
       >

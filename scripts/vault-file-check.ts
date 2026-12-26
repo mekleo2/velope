@@ -152,6 +152,10 @@ async function main() {
   await rejects(() => openVault({ ...modernPocket, cipher: flipCipherChar(modernPocket.cipher) }, PASS), VAULT_AUTH_ERROR);
   const hashed = validatePocketPayload({ ...pocket, formatVersion: 3, stateHash: "ab".repeat(32) });
   assert(hashed.formatVersion === 3 && hashed.stateHash === "ab".repeat(32), "optional vault state hash was dropped");
+  const named = validatePocketPayload({ ...pocket, name: "Main" });
+  assert(named.name === "Main", "optional pocket name was dropped");
+  assert(validatePocketPayload(pocket).name === undefined, "unnamed pocket should stay unnamed");
+  await rejects(() => validatePocketPayload({ ...pocket, name: "x".repeat(25) }), VAULT_FILE_ERROR);
   await rejects(() => validatePocketPayload({ ...pocket, formatVersion: 2 }), VAULT_FILE_ERROR);
   await rejects(() => validatePocketPayload({ ...pocket, stateHash: "nope" }), VAULT_FILE_ERROR);
   await rejects(() => validatePocketPayload({ ...pocket, extra: true }), VAULT_FILE_ERROR);

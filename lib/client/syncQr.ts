@@ -3,8 +3,8 @@ import type { ActivityKind, ActivityRecord, ContactRecord } from "@/lib/types";
 /** Optical sync between two unlocked copies of the same pocket. The pocket key never enters the payload. */
 export const SYNC_QR_PREFIX = "vpsync1";
 const SYNC_SALT = "velope:sync-qr:v1";
-const CHUNK_BYTES = 773;
-const FRAME_LIMIT = 1050;
+const CHUNK_BYTES = 246;
+const FRAME_LIMIT = 360;
 const MAX_CHUNKS = 64;
 const MAX_JSON = 256 * 1024;
 const MAX_RECORDS = 400;
@@ -19,6 +19,7 @@ export interface SyncPayloadV1 {
   transactions: ActivityRecord[];
   contacts: ContactRecord[];
   links?: ActivityRecord[];
+  name?: string;
   lastBackedUpHash?: string | null;
   lastBackedUpVersion?: number | null;
   backupConfirmed?: boolean;
@@ -190,6 +191,12 @@ export function sanitizeSyncPayload(input: unknown): SyncPayloadV1 {
     lastBackedUpVersion = 3;
   }
   if (raw.backupConfirmed != null && typeof raw.backupConfirmed !== "boolean") fail("That sync code is not valid.");
+  let name: string | undefined;
+  if (typeof raw.name === "string") {
+    const text = raw.name.trim().replace(/\s+/g, " ");
+    if (text.length > 24) fail("That sync code is not valid.");
+    if (text) name = text;
+  }
   return {
     v: 1,
     address,
@@ -197,6 +204,7 @@ export function sanitizeSyncPayload(input: unknown): SyncPayloadV1 {
     transactions,
     contacts,
     ...(links.length ? { links } : {}),
+    ...(name ? { name } : {}),
     lastBackedUpHash,
     lastBackedUpVersion,
     ...(raw.backupConfirmed === true ? { backupConfirmed: true } : {}),
@@ -355,6 +363,7 @@ function compactSyncPayload(payload: SyncPayloadV1) {
     x: payload.transactions.map(compactActivity),
     c: payload.contacts.map(compactContact),
     ...(payload.links?.length ? { l: payload.links.map(compactActivity) } : {}),
+    ...(payload.name ? { p: payload.name } : {}),
     ...(payload.lastBackedUpHash ? { h: payload.lastBackedUpHash } : {}),
     ...(payload.lastBackedUpVersion === 3 ? { n: 3 as const } : {}),
     ...(payload.backupConfirmed ? { b: true as const } : {}),
@@ -433,6 +442,7 @@ export function expandSyncPayload(input: unknown) {
     transactions: Array.isArray(raw.x) ? raw.x.map(expandActivity) : [],
     contacts: Array.isArray(raw.c) ? raw.c.map(expandContact) : [],
     ...(Array.isArray(raw.l) ? { links: raw.l.map(expandActivity) } : {}),
+    ...(typeof raw.p === "string" ? { name: raw.p } : {}),
     lastBackedUpHash: typeof raw.h === "string" ? raw.h : null,
     lastBackedUpVersion: raw.n ?? null,
     ...(raw.b === true ? { backupConfirmed: true } : {}),

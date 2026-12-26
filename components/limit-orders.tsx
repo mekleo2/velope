@@ -1,10 +1,11 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { TokenCombobox } from "@/components/token-combobox";
 import { Field, Notice, Primary, inputClass } from "@/components/kit";
 import { useActivePocket } from "@/components/pocket-mode";
 import { ApiError, apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
+import { bscToken as listedBscToken } from "@/lib/client/invoice";
 import {
   formatDisplay,
   formatPretty,
@@ -89,16 +90,6 @@ function ordersFrom(payload: unknown) {
   return rows.map(readOrder).filter((order): order is OrderView => Boolean(order));
 }
 
-function bscToken(tokens: TokenInfo[], symbol: string) {
-  return tokens.find(
-    (token) =>
-      token.symbol.toUpperCase() === symbol &&
-      token.blockchain.toLowerCase() === "bsc" &&
-      !/deprecated/i.test(token.assetId) &&
-      !/deprecated/i.test(token.symbol),
-  );
-}
-
 function quoteNotional(quantity: string, price: string, decimals: number) {
   const q = quantity.trim().replace(/^\./, "0.");
   const p = price.trim().replace(/^\./, "0.");
@@ -138,6 +129,8 @@ function pillFor(status: string, payoutFinal: boolean) {
   return { label: "Open", className: "tag text-secondary" };
 }
 
+export const LIMIT_ORDERS_ENABLED = process.env.NEXT_PUBLIC_ENABLE_LIMIT_ORDERS === "true";
+
 export function LimitOrderProvider({ children }: { children: React.ReactNode }) {
   const { address, signMessageAsync } = useActivePocket();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
@@ -154,36 +147,41 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const pinnedPair = useRef(false);
+  const touchedPair = useRef(false);
 
   const base = tokens.find((token) => token.assetId === baseId);
   const quote = tokens.find((token) => token.assetId === quoteId);
 
-  function clearNote() {
+  function clearDraft() {
     setNote("");
+    setError("");
   }
 
   function setBaseId(value: string) {
-    clearNote();
+    touchedPair.current = true;
+    clearDraft();
     setBaseIdState(value);
   }
   function setQuoteId(value: string) {
-    clearNote();
+    touchedPair.current = true;
+    clearDraft();
     setQuoteIdState(value);
   }
   function setSide(value: "SELL" | "BUY") {
-    clearNote();
+    clearDraft();
     setSideState(value);
   }
   function setPrice(value: string) {
-    clearNote();
+    clearDraft();
     setPriceState(value);
   }
   function setQuantity(value: string) {
-    clearNote();
+    clearDraft();
     setQuantityState(value);
   }
   function setDays(value: string) {
-    clearNote();
+    clearDraft();
     setDaysState(value);
   }
 
@@ -216,9 +214,13 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   useEffect(() => {
-    if (!tokens.length) return;
-    setBaseIdState((current) => current || bscToken(tokens, "BNB")?.assetId || "");
-    setQuoteIdState((current) => current || bscToken(tokens, "USDT")?.assetId || "");
+    if (pinnedPair.current || touchedPair.current) return;
+    const bnb = listedBscToken(tokens, "BNB")?.assetId ?? "";
+    const usdt = listedBscToken(tokens, "USDT")?.assetId ?? "";
+    if (!bnb || !usdt || bnb === usdt) return;
+    pinnedPair.current = true;
+    setBaseIdState(bnb);
+    setQuoteIdState(usdt);
   }, [tokens]);
 
   useEffect(() => {
@@ -283,7 +285,6 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
             signMessageAsync,
             session,
             depositMemo: order.depositMemo,
-            amount: order.fundAmount,
           });
           last = null;
           break;
@@ -505,7 +506,7 @@ export function ActiveLimitOrders() {
               <p className="discreet mt-2 font-mono text-xs tabular-nums">
                 {formatDisplay(order.quantity, baseToken?.decimals ?? 18)} base at {order.price}
               </p>
-              <p className="text-xs text-muted">Filled {order.filled} · remaining {remaining}</p>
+              <p className="text-xs text-muted">Filled {formatDisplay(order.filled, baseToken?.decimals ?? 18)} · remaining {formatDisplay(remaining, baseToken?.decimals ?? 18)}</p>
               <p className="font-mono text-xs tabular-nums text-muted">{order.deadline}</p>
               {!terminal ? (
                 <button

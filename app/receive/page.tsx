@@ -72,7 +72,6 @@ export default function ReceivePage() {
   const [rail, setRail] = useState<"private" | "bsc" | "shield">("private");
   const [qr, setQr] = useState("");
   const [requestEncode, setRequestEncode] = useState<string | null>(null);
-  const [addressSlow, setAddressSlow] = useState(false);
   const autoLoaded = useRef(false);
 
   const account = address?.toLowerCase();
@@ -107,12 +106,13 @@ export default function ReceivePage() {
 
   useEffect(() => {
     if (!unlocked || !account || autoLoaded.current) return;
+    if (pocket.mode === "local" && pocket.sessionStatus !== "ready") return;
     if (pocket.mode === "local" && !pocket.local.backupConfirmed) return;
     autoLoaded.current = true;
     void loadReceive().catch(() => undefined);
-    // Load once when a stored session is already unlocked.
+    // Load once the pocket session is actually ready.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unlocked, account, pocket.mode, pocket.local.backupConfirmed]);
+  }, [unlocked, account, pocket.mode, pocket.sessionStatus, pocket.local.backupConfirmed]);
 
   async function unlock() {
     if (!address) return;
@@ -142,12 +142,20 @@ export default function ReceivePage() {
   }
 
   async function loadReceive() {
-    if (!account) throw new Error("Unlock the pocket first.");
+    if (!account) return;
+    if (pocket.mode === "local" && pocket.sessionStatus !== "ready") {
+      autoLoaded.current = false;
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       const session = await ensureSession(account);
-      if (!session) throw new Error("Unlock the pocket first.");
+      if (!session) {
+        autoLoaded.current = false;
+        if (pocket.sessionStatus === "failed") setError("Unlock the pocket first.");
+        return;
+      }
       const result = (await apiPost("/api/receive", { account }, session)) as {
         verified?: boolean;
         quote?: QuoteEnvelope;
@@ -295,20 +303,11 @@ export default function ReceivePage() {
   }
 
   const needsBackup = pocket.mode === "local" && pocket.local.unlocked && !pocket.local.backupConfirmed;
-  const loadingAddress = !needsBackup && unlocked && !shared && !error;
-
-  useEffect(() => {
-    if (!loadingAddress) {
-      setAddressSlow(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setAddressSlow(true), 5000);
-    return () => window.clearTimeout(timer);
-  }, [loadingAddress]);
+  const sessionPending = pocket.mode === "local" && pocket.sessionStatus !== "ready" && pocket.sessionStatus !== "failed";
+  const loadingAddress = !needsBackup && !sessionPending && unlocked && !shared && !error;
 
   function retryReceive() {
     autoLoaded.current = false;
-    setAddressSlow(false);
     setError("");
     setQr("");
     void loadReceive().catch(() => undefined);
@@ -328,8 +327,6 @@ export default function ReceivePage() {
               {error ? <Notice tone="danger">{error}</Notice> : null}
               <Primary onClick={() => pocket.retrySession()}>Retry session</Primary>
             </Card>
-          ) : pocket.mode === "local" && pocket.sessionStatus === "opening" ? (
-            <p className="text-sm text-secondary">Opening the pocket session…</p>
           ) : null}
           <section className="rounded-xl border border-line bg-surface p-5 sm:p-6">
             <Segmented
@@ -397,11 +394,9 @@ export default function ReceivePage() {
                             ? "Confirm the .vpvault backup on Receive before the shared deposit address is available."
                             : error
                               ? error
-                              : addressSlow
-                                ? "The deposit address did not load."
-                                : "Loading deposit address..."}
+                              : "Loading deposit address..."}
                         </Notice>
-                        {!needsBackup && (error || addressSlow) ? (
+                        {!needsBackup && error ? (
                           <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={retryReceive}>
                             Retry
                           </button>
@@ -424,18 +419,13 @@ export default function ReceivePage() {
               <div className="mt-5"><LocalBackupPanel /></div>
             ) : (
               <div className="mt-5 grid gap-4">
-                {loadingAddress || (busy && !shared) ? (
+                {sessionPending || loadingAddress || (busy && !shared) ? (
                   <div className="grid gap-2">
-                    <p className="text-sm text-secondary">{addressSlow ? "The deposit address did not load." : "Loading deposit address..."}</p>
+                    <p className="text-sm text-secondary">Loading deposit address...</p>
                     <div className="grid gap-2" aria-hidden="true">
                       <div className="h-3 w-24 animate-pulse rounded bg-hover" />
                       <div className="h-10 w-full animate-pulse rounded-lg bg-hover" />
                     </div>
-                    {addressSlow ? (
-                      <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={retryReceive}>
-                        Retry
-                      </button>
-                    ) : null}
                   </div>
                 ) : shared ? (
                   <div className="grid gap-2">
@@ -503,13 +493,6 @@ export default function ReceivePage() {
               ) : error && !qr ? (
                 <div className="grid gap-3">
                   <Notice tone="danger">{error}</Notice>
-                  <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={retryReceive}>
-                    Retry
-                  </button>
-                </div>
-              ) : addressSlow && !qr ? (
-                <div className="grid gap-3">
-                  <p className="text-sm text-secondary">The deposit address did not load.</p>
                   <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={retryReceive}>
                     Retry
                   </button>

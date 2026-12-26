@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { LimitOrderForm, LimitOrderProvider, ActiveLimitOrders } from "@/components/limit-orders";
+import { LimitOrderForm, LimitOrderProvider, ActiveLimitOrders, LIMIT_ORDERS_ENABLED } from "@/components/limit-orders";
 import { useActivePocket } from "@/components/pocket-mode";
 import { QuotePreview } from "@/components/quote-preview";
 import { TokenCombobox } from "@/components/token-combobox";
@@ -198,6 +198,7 @@ export default function SwapPage() {
     <div className="grid items-start gap-6 lg:grid-cols-12">
       <div className="lg:col-span-7">
         <section className="rounded-xl border border-line bg-surface p-5 sm:p-6">
+          {LIMIT_ORDERS_ENABLED ? (
           <Segmented
             value={mode}
             onChange={(id) => setMode(id === "limit" ? "limit" : "market")}
@@ -206,8 +207,9 @@ export default function SwapPage() {
               { id: "limit", label: "Limit Orders" },
             ]}
           />
-          {mode === "limit" ? <LimitOrderForm /> : (
-            <div className="mt-5 grid gap-4">
+          ) : null}
+          {mode === "limit" && LIMIT_ORDERS_ENABLED ? <LimitOrderForm /> : (
+            <div className={`${LIMIT_ORDERS_ENABLED ? "mt-5" : ""} grid gap-4`}>
               <div className="rounded-xl bg-[#1B1E23] p-4">
                 <div className="flex items-center gap-2">
                   <p className="text-xs text-secondary">From</p>
@@ -310,7 +312,7 @@ export default function SwapPage() {
       </div>
       <aside className="grid gap-4 lg:sticky lg:top-20 lg:col-span-5">
         <PocketBalances />
-        {mode === "limit" ? <ActiveLimitOrders /> : (
+        {mode === "limit" && LIMIT_ORDERS_ENABLED ? <ActiveLimitOrders /> : (
           <section className="rounded-xl border border-line bg-surface p-5">
             <h2 className="text-base font-medium">Private swap</h2>
             <ul className="mt-4 grid gap-2 text-sm text-secondary">
@@ -327,7 +329,7 @@ export default function SwapPage() {
 
   return (
     <Shell>
-      {mode === "limit" ? <LimitOrderProvider>{workspace}</LimitOrderProvider> : workspace}
+      {mode === "limit" && LIMIT_ORDERS_ENABLED ? <LimitOrderProvider>{workspace}</LimitOrderProvider> : workspace}
       {pending ? (
         <QuotePreview
           fromSymbol={sourceBalance?.symbol ?? ""}

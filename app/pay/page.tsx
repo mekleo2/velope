@@ -27,6 +27,7 @@ import {
   parseTokens,
   pollStatus,
   quoteAmountIn,
+  quoteDecimals,
   quoteOf,
   requestBalanceRefresh,
   signIntent,
@@ -262,9 +263,12 @@ function PayoutScreen() {
   const [freshKeyShown, setFreshKeyShown] = useState(false);
   const [reviewKind, setReviewKind] = useState<"send" | "batch" | "cash">("send");
   const [shortfall, setShortfall] = useState("");
+  const [quoting, setQuoting] = useState(false);
+  const [progress, setProgress] = useState("");
   const appliedRequest = useRef("");
   const pendingSearch = useRef<string | null>(null);
   const ephemeral = useRef<EphemeralKey | null>(null);
+  const cashTouched = useRef(false);
 
   function clearEphemeral() {
     ephemeral.current = null;
@@ -348,15 +352,10 @@ function PayoutScreen() {
   }, [address, syncBalances]);
 
   useEffect(() => {
-    if (reviewPhase !== "sent") return;
-    const timer = window.setTimeout(() => {
-      leftoverSent = null;
-      setSentPayment(null);
-      setJobs(null);
-      setReviewPhase("review");
-    }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [reviewPhase]);
+    if (payTab !== "cash" || cashTouched.current) return;
+    const bnb = balances.find((row) => row.symbol.toUpperCase() === "BNB");
+    if (bnb) setFromId(bnb.assetId);
+  }, [payTab, balances]);
 
   useEffect(() => {
     function apply(explicit?: string, force = false) {
@@ -466,8 +465,13 @@ function PayoutScreen() {
       const held = balances.find((row) => row.assetId === assetId);
       const token = tokens.find((item) => item.assetId === assetId);
       const raw = held && /^\d+$/.test(held.raw) ? BigInt(held.raw) : 0n;
+      const displayDecimals = quoteDecimals(
+        quoted.find((job) => job.origin === assetId)?.envelope ?? null,
+        "in",
+        held?.decimals ?? token?.decimals ?? 18,
+      );
       if (required > raw) {
-        lines.push(insufficientBalance(held?.symbol || token?.symbol || "asset", required, raw, held?.decimals ?? token?.decimals ?? 18));
+        lines.push(insufficientBalance(held?.symbol || token?.symbol || "asset", required, raw, displayDecimals ?? 18));
       }
     }
     return lines.join("\n");
@@ -503,6 +507,7 @@ function PayoutScreen() {
     setBusy(true);
     setError("");
     setShortfall("");
+    if (payTab === "batch") setQuoting(true);
     try {
       if (payTab === "batch" || payTab === "send") {
         const issues = payoutIssues(rows, chain);
@@ -550,6 +555,7 @@ function PayoutScreen() {
     } catch (reason) {
       setError(messageFrom(reason));
     } finally {
+      setQuoting(false);
       setBusy(false);
     }
   }
@@ -651,6 +657,7 @@ function PayoutScreen() {
     const token = primary ? (primary.swapType === "EXACT_OUTPUT" ? primary.toSymbol : primary.fromSymbol) : "";
     const summary: SentPayment = { amount: typed, token, recipient: visible.length > 1 ? `${visible.length} recipients` : primary?.payoutTo ?? "" };
     setReviewPhase("signing");
+    setProgress("Signing locally...");
     setBusy(true);
     setError("");
     if (mode === "local") pauseAutoLock();
@@ -666,6 +673,7 @@ function PayoutScreen() {
         const depositAddress = job.envelope?.quote?.depositAddress;
         if (!depositAddress) throw new Error("Verified quote did not include a deposit address.");
         if (job.row >= 0) update(job.row, { state: "Waiting for signature" });
+        setProgress("Signing locally...");
         await signIntent({
           depositAddress,
           signer: address,
@@ -673,6 +681,7 @@ function PayoutScreen() {
           session,
           depositMemo: job.envelope?.quote?.depositMemo,
         });
+        setProgress(reviewKind === "cash" ? "Funding claim link on BSC (~15–30s)..." : "Submitting the payout...");
         const status = await pollStatus(depositAddress, job.envelope?.quote?.depositMemo);
         const payload = status?.statusPayload as { status?: string; swapDetails?: { destinationChainTxHashes?: Array<{ hash?: string }> } };
         const txHash = payload?.swapDetails?.destinationChainTxHashes?.find((item) => item.hash?.startsWith("0x"))?.hash;
@@ -712,7 +721,10 @@ function PayoutScreen() {
         if (fresh && ephemeral.current) revealed = { ...ephemeral.current };
         if (job.row >= 0) update(job.row, { state: name === "FAILED" || name === "REFUNDED" ? "Failed" : name === "SUCCESS" ? "Submitted" : "Funding on BSC..." });
       }
-      if (fundedLink) setClaimUrl(fundedLink);
+      if (fundedLink) {
+        setClaimUrl(fundedLink);
+        summary.claimUrl = fundedLink;
+      }
       if (revealed) setFreshCredentials(revealed);
       summary.phase = sentPhase;
       summary.detail = detail;
@@ -756,25 +768,34 @@ function PayoutScreen() {
   const batchView = reviewKind === "batch" && jobs
     ? (() => {
         const visible = jobs.filter((job) => job.row >= 0);
-        const origin = jobs[0];
-        const fromDecimals = tokens.find((token) => token.assetId === origin?.origin)?.decimals ?? from?.decimals ?? 18;
-        const toDecimals = tokens.find((token) => token.assetId === origin?.destination)?.decimals ?? dest?.decimals;
+        const origin = visible[0] ?? jobs[0];
+        const tokenFrom = tokens.find((token) => token.assetId === origin?.origin)?.decimals ?? from?.decimals;
+        const tokenTo = tokens.find((token) => token.assetId === origin?.destination)?.decimals ?? dest?.decimals;
+        const fromDecimals = quoteDecimals(origin?.envelope ?? null, "in", tokenFrom);
+        const toDecimals = quoteDecimals(origin?.envelope ?? null, "out", tokenTo);
         let spend = 0n;
-        for (const job of jobs) {
+        let receive = 0n;
+        for (const job of visible) {
           const need = quoteAmountIn(job.envelope ?? null, job.swapType === "EXACT_OUTPUT");
           if (need != null) spend += need;
+          const out = job.envelope?.quote?.amountOut;
+          if (out && /^\d+$/.test(out)) receive += BigInt(out);
         }
+        const spendText = fromDecimals == null ? origin?.fromSymbol ?? "" : `${formatPretty(formatUnits(spend.toString(), fromDecimals))} ${origin?.fromSymbol ?? ""}`.trim();
+        const receiveText = toDecimals == null ? origin?.toSymbol ?? "" : `~${formatPretty(formatUnits(receive.toString(), toDecimals))} ${origin?.toSymbol ?? ""}`.trim();
         return {
           count: visible.length,
-          total: `${formatPretty(formatUnits(spend.toString(), fromDecimals))} ${origin?.fromSymbol ?? ""}`.trim(),
+          spend: spendText,
+          receive: receiveText,
           lines: visible.map((job) => {
             const entered = rows[job.row]?.amount?.trim().replace(/^\./, "0.");
-            const shown = entered || formatUnits(job.amount, job.swapType === "EXACT_OUTPUT" ? (toDecimals ?? 18) : fromDecimals);
+            const rowDecimals = job.swapType === "EXACT_OUTPUT" ? (toDecimals ?? 18) : (fromDecimals ?? 18);
+            const shown = formatPretty(entered || formatUnits(job.amount, rowDecimals));
             const token = job.swapType === "EXACT_OUTPUT" ? job.toSymbol : job.fromSymbol;
             return `#${job.row + 1} ${shortPay(job.payoutTo)} -> ${shown} ${token}`;
           }),
           fees: batchFeeLine(
-            jobs.map((job) => job.envelope),
+            visible.map((job) => job.envelope),
             { fromSymbol: origin?.fromSymbol, toSymbol: origin?.toSymbol, fromDecimals, toDecimals },
           ),
         };
@@ -812,7 +833,9 @@ function PayoutScreen() {
                 setFreshCredentials(null);
                 setClaimUrl("");
                 setShortfall("");
-                setPayTab(id === "batch" ? "batch" : id === "cash" ? "cash" : "send");
+                const next = id === "batch" ? "batch" : id === "cash" ? "cash" : "send";
+                if (next === "cash") cashTouched.current = false;
+                setPayTab(next);
               }}
               options={[
                 { id: "send", label: "Send" },
@@ -1065,7 +1088,16 @@ function PayoutScreen() {
               <div className="mt-5 grid gap-4">
                 <p className="text-sm text-secondary">BNB Cash Link (native BNB only). The key stays in the link fragment and is not stored by Velope. Do not send BEP-20 tokens to a claim link — this page can only sweep native BNB.</p>
                 <Field label="Pay from">
-                  <select id="pay-from" name="from" className={inputClass} value={fromId} onChange={(event) => setFromId(event.target.value)}>
+                  <select
+                    id="pay-from"
+                    name="from"
+                    className={inputClass}
+                    value={fromId}
+                    onChange={(event) => {
+                      cashTouched.current = true;
+                      setFromId(event.target.value);
+                    }}
+                  >
                     <option value="">Choose</option>
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
@@ -1073,6 +1105,7 @@ function PayoutScreen() {
                       </option>
                     ))}
                   </select>
+                  <p className="mt-2 text-sm text-secondary">Fund from any pocket token — recipient always sweeps native BNB.</p>
                 </Field>
                 <Field label="BNB they can claim">
                   <input id="cash-amount" name="amount" className={`${inputClass} discreet`} value={cashAmount} onChange={(event) => setCashAmount(event.target.value)} placeholder="0.00" />
@@ -1116,21 +1149,23 @@ function PayoutScreen() {
           </section>
         </aside>
       </div>
-      {jobs || sentPayment ? (
+      {quoting || jobs || sentPayment ? (
         <QuotePreview
           fromSymbol={jobs?.[0]?.fromSymbol ?? ""}
           toSymbol={jobs?.[0]?.toSymbol ?? ""}
-          fromDecimals={tokens.find((token) => token.assetId === jobs?.[0]?.origin)?.decimals ?? from?.decimals}
-          toDecimals={tokens.find((token) => token.assetId === jobs?.[0]?.destination)?.decimals ?? dest?.decimals}
+          fromDecimals={quoteDecimals(jobs?.[0]?.envelope ?? null, "in", tokens.find((token) => token.assetId === jobs?.[0]?.origin)?.decimals ?? from?.decimals)}
+          toDecimals={quoteDecimals(jobs?.[0]?.envelope ?? null, "out", tokens.find((token) => token.assetId === jobs?.[0]?.destination)?.decimals ?? dest?.decimals)}
           exactOutput={jobs?.[0]?.swapType === "EXACT_OUTPUT"}
           quote={jobs?.[0]?.envelope ?? null}
           hygiene={hygiene ?? undefined}
           busy={busy || reviewPhase === "signing"}
-          phase={sentPayment ? "sent" : reviewPhase}
+          phase={sentPayment ? "sent" : quoting && !jobs ? "quoting" : reviewPhase}
           sent={sentPayment}
           error={reviewPhase === "review" ? shortfall || error : ""}
           batch={batchView}
           signDisabled={Boolean(shortfall)}
+          quoting={quoting && !jobs}
+          progress={progress}
           onCancel={() => {
             clearEphemeral();
             setJobs(null);

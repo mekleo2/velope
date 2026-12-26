@@ -53,12 +53,7 @@ export function formatPretty(value: string) {
 }
 
 export function formatDisplay(raw: string, decimals: number) {
-  const full = formatUnits(raw, decimals);
-  if (!full.includes(".")) return full;
-  const [whole, fraction] = full.split(".");
-  const cut = fraction.slice(0, 6).replace(/0+$/, "");
-  const shown = cut.length > 4 ? cut.slice(0, 4) : cut;
-  return shown ? `${whole}.${shown}` : whole;
+  return formatPretty(formatUnits(raw, decimals));
 }
 
 export function humanActivityAmount(amount: string, decimals = 18) {
@@ -81,6 +76,49 @@ export function formatUnits(raw: string, decimals: number) {
   const fraction = value % base;
   const trimmed = fraction.toString().padStart(decimals, "0").replace(/0+$/, "");
   return trimmed ? `${whole}.${trimmed}` : whole.toString();
+}
+
+export function inferDecimals(atomic?: string, formatted?: string) {
+  if (!atomic || !formatted || !/^\d+$/.test(atomic) || atomic === "0") return undefined;
+  const human = formatted.trim();
+  if (!/^\d+(\.\d+)?$/.test(human)) return undefined;
+  const [whole, fraction = ""] = human.split(".");
+  const trimmed = fraction.replace(/0+$/, "");
+  const digits = `${whole.replace(/^0+(?=\d)/, "") || "0"}${trimmed}`;
+  let int: bigint;
+  try {
+    int = BigInt(digits || "0");
+  } catch {
+    return undefined;
+  }
+  if (int <= 0n) return undefined;
+  const raw = BigInt(atomic);
+  if (raw % int === 0n) {
+    let ratio = raw / int;
+    let extra = 0;
+    while (ratio > 1n && ratio % 10n === 0n) {
+      ratio /= 10n;
+      extra += 1;
+    }
+    if (ratio === 1n) {
+      const decimals = extra + trimmed.length;
+      if (decimals <= 36) return decimals;
+    }
+  }
+  const target = formatPretty(human);
+  for (let decimals = 0; decimals <= 30; decimals += 1) {
+    if (formatPretty(formatUnits(atomic, decimals)) === target) return decimals;
+  }
+  return undefined;
+}
+
+export function quoteDecimals(quote: QuoteEnvelope | null | undefined, side: "in" | "out", fallback?: number) {
+  const inner = quote?.quote;
+  const inferred =
+    side === "in"
+      ? inferDecimals(inner?.amountIn, inner?.amountInFormatted) ?? inferDecimals(inner?.maxAmountIn, inner?.amountInFormatted)
+      : inferDecimals(inner?.amountOut, inner?.amountOutFormatted) ?? inferDecimals(inner?.minAmountOut, inner?.amountOutFormatted);
+  return inferred ?? fallback;
 }
 
 export function parseUnits(human: string, decimals: number) {
@@ -136,31 +174,21 @@ export async function signIntent(args: {
   signMessageAsync: (args: { message: string }) => Promise<`0x${string}`>;
   session?: PocketSession | null;
   depositMemo?: string;
-  amount?: string;
 }) {
-  const generated = (await apiPost(
-    "/api/intent/generate",
-    {
-      signerId: args.signer,
-      depositAddress: args.depositAddress,
-      ...(args.depositMemo ? { depositMemo: args.depositMemo } : {}),
-      ...(args.amount && /^\d+$/.test(args.amount) ? { amount: args.amount } : {}),
-    },
-    args.session,
-  )) as { intent?: { standard?: string; payload?: unknown } };
+  const generated = (await apiPost("/api/intent/generate", {
+    signerId: args.signer,
+    depositAddress: args.depositAddress,
+    ...(args.depositMemo ? { depositMemo: args.depositMemo } : {}),
+  })) as { intent?: { standard?: string; payload?: unknown } };
   if (generated.intent?.standard !== "erc191" || typeof generated.intent.payload !== "string") {
     throw new Error("1Click did not return an erc191 string payload. Nothing was rewritten.");
   }
   const payload = generated.intent.payload;
   const signatureHex = await args.signMessageAsync({ message: payload });
   const normalized = normalizeErc191Signature(signatureHex);
-  const submitted = await apiPost(
-    "/api/intent/submit",
-    {
-      signedData: { standard: "erc191", payload, signature: normalized.signature },
-    },
-    args.session,
-  );
+  const submitted = await apiPost("/api/intent/submit", {
+    signedData: { standard: "erc191", payload, signature: normalized.signature },
+  });
   return { submitted, normalized, payload };
 }
 
@@ -194,7 +222,9 @@ export function quoteAmountIn(quote: QuoteEnvelope | null, exactOutput = false) 
 }
 
 export function insufficientBalance(symbol: string, required: bigint, held: bigint, decimals: number) {
-  return `Insufficient ${symbol}: quote requires ${formatUnits(required.toString(), decimals)} ${symbol}, pocket holds ${formatUnits(held.toString(), decimals)} ${symbol}`;
+  const need = formatPretty(formatUnits(required.toString(), decimals));
+  const have = formatPretty(formatUnits(held.toString(), decimals));
+  return `Insufficient ${symbol}: quote requires ${need} ${symbol}, pocket holds ${have} ${symbol}`;
 }
 
 export function quoteOf(payload: unknown): QuoteEnvelope | null {

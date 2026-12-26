@@ -13,6 +13,7 @@
     "@scure/base": "^1.2.5",
     "@tanstack/react-query": "^5.90.2",
     "@yudiel/react-qr-scanner": "^2.6.0",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.510.0",
     "next": "^15.5.4",
     "qrcode": "^1.5.4",

@@ -24,6 +24,7 @@ type Plain = {
   contacts: ContactRecord[];
   activity: ActivityRecord[];
   links: ActivityRecord[];
+  name?: string;
 };
 
 type Secret = Plain & {
@@ -49,6 +50,7 @@ export type LocalSnapshot = {
   backupDirty: boolean;
   busy: boolean;
   ready: boolean;
+  name: string | null;
 };
 
 export type LocalVaultFile = {
@@ -74,6 +76,7 @@ const SERVER_SNAPSHOT: LocalSnapshot = {
   backupDirty: false,
   busy: false,
   ready: false,
+  name: null,
 };
 
 let secret: Secret | null = null;
@@ -126,6 +129,7 @@ function publish() {
         backupDirty: secret.backupDirty,
         busy,
         ready: metaReady,
+        name: secret.name || null,
       }
     : {
         unlocked: false,
@@ -136,6 +140,7 @@ function publish() {
         backupDirty: false,
         busy,
         ready: metaReady,
+        name: null,
       };
   if (
     snapshot.unlocked === next.unlocked &&
@@ -145,7 +150,8 @@ function publish() {
     snapshot.backupConfirmed === next.backupConfirmed &&
     snapshot.backupDirty === next.backupDirty &&
     snapshot.busy === next.busy &&
-    snapshot.ready === next.ready
+    snapshot.ready === next.ready &&
+    snapshot.name === next.name
   ) {
     return;
   }
@@ -210,6 +216,20 @@ export function peekLocalKey() {
   return secret?.privateKeyHex ?? null;
 }
 
+export function normalizePocketName(value: string) {
+  const trimmed = value.trim().replace(/\s+/g, " ");
+  if (!trimmed) return "";
+  if (trimmed.length > 24) throw new Error("Pocket name must be 24 characters or fewer.");
+  for (let index = 0; index < trimmed.length; index += 1) {
+    if (trimmed.charCodeAt(index) < 32) throw new Error("Pocket name has unsupported characters.");
+  }
+  return trimmed;
+}
+
+export function peekLocalName() {
+  return secret?.name ?? "";
+}
+
 async function encryptPlain(key: CryptoKey, plain: Plain) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cipher = new Uint8Array(
@@ -233,6 +253,7 @@ function plainOf(value: Secret): Plain {
     contacts: value.contacts,
     activity: value.activity,
     links: value.links,
+    ...(value.name ? { name: value.name } : {}),
   };
 }
 
@@ -379,8 +400,9 @@ export function lockLocalPocket() {
   publish();
 }
 
-export async function createLocalPocket(passphrase: string) {
+export async function createLocalPocket(passphrase: string, pocketName = "") {
   assertPocketPassphrase(passphrase);
+  const name = normalizePocketName(pocketName);
   return withBusy(async () => {
     const privateKeyHex = generatePrivateKey();
     const account = privateKeyToAccount(privateKeyHex);
@@ -396,6 +418,7 @@ export async function createLocalPocket(passphrase: string) {
         contacts: [],
         activity: [],
         links: [],
+        ...(name ? { name } : {}),
       },
       key,
       salt,
@@ -432,6 +455,7 @@ export async function importLocalVault(file: VaultEnvelope, passphrase: string) 
     const links = mergeActivity(local?.links ?? [], incoming.links);
     const contacts = mergeContacts(local?.contacts ?? [], incoming.contacts);
     const localOnly = Boolean(local) && (activity.localOnly || links.localOnly || contacts.localOnly);
+    const name = incoming.name || local?.name;
     const next: Plain = {
       privateKeyHex: incoming.privateKeyHex,
       address: incoming.address,
@@ -441,6 +465,7 @@ export async function importLocalVault(file: VaultEnvelope, passphrase: string) 
       links: links.merged,
       backupConfirmed: true,
       backupDirty: localOnly,
+      ...(name ? { name } : {}),
     };
     const hash = await pocketStateHash(next);
     const upToDate = !localOnly;
@@ -479,6 +504,7 @@ export function createSyncPayload(): SyncPayloadV1 {
     lastBackedUpHash: secret.lastBackedUpHash ?? null,
     lastBackedUpVersion: secret.lastBackedUpVersion ?? null,
     backupConfirmed: secret.backupConfirmed,
+    ...(secret.name ? { name: secret.name } : {}),
   });
 }
 
@@ -497,6 +523,7 @@ export async function applyLocalSync(payload: SyncPayloadV1): Promise<SyncApplyC
     current.activity = activity.merged;
     current.links = links.merged;
     current.contacts = contacts.merged;
+    if (clean.name) current.name = clean.name;
     const hash = await pocketStateHash(plainOf(current));
     const meta = nextBackupMeta(current, clean, hash);
     current.stateHash = hash;
@@ -522,6 +549,17 @@ export async function applyLocalSync(payload: SyncPayloadV1): Promise<SyncApplyC
       addedLinks: current.links.filter((item) => !beforeLinks.has(item.id) && !addedIds.has(item.id)).length,
       addedContacts: current.contacts.filter((item) => !beforeContacts.has(item.id)).length,
     };
+  });
+}
+
+export async function renameLocalPocket(pocketName: string) {
+  if (!secret) throw new Error("Unlock the private pocket first.");
+  const name = normalizePocketName(pocketName);
+  return withBusy(async () => {
+    if (!secret) return;
+    if (name) secret.name = name;
+    else delete secret.name;
+    await refreshBackupHash();
   });
 }
 

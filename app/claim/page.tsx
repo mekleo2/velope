@@ -35,6 +35,7 @@ export default function ClaimPage() {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [txHash, setTxHash] = useState("");
+  const [sweptTo, setSweptTo] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -126,7 +127,8 @@ export default function ClaimPage() {
       const left = await client.getBalance({ address: account.address });
       setBalance(left.toString());
       setTxHash(hash);
-      setNote("Swept.");
+      setSweptTo(destination);
+      setNote("");
     } catch (reason) {
       setError(claimError(reason));
     } finally {
@@ -134,24 +136,28 @@ export default function ClaimPage() {
     }
   }
 
-  const empty = balance === "0";
+  const sweptHere = Boolean(sweptTo && txHash);
+  const empty = balance === "0" && !sweptHere;
+  const shortSwept = sweptTo ? `${sweptTo.slice(0, 6)}…${sweptTo.slice(-4)}` : "";
   return (
     <Shell audience="public">
       <Card title="Native BNB claim link">
         <p className="text-sm text-muted">Native BNB only. The key stays in this page and is not sent to Velope. BEP-20 tokens sent here cannot be swept.</p>
-        <Primary disabled={busy || !key} onClick={() => check()}>
+        <Primary disabled={busy || !key || sweptHere} onClick={() => check()}>
           Check balance
         </Primary>
         {holder ? <p className="break-all font-mono text-xs">{holder}</p> : null}
-        {balance !== null ? (
+        {sweptHere ? (
+          <p className="rounded-lg border border-emerald-400/40 bg-emerald-400/10 px-3 py-2 text-sm text-ok">Claimed — swept to {shortSwept}</p>
+        ) : balance !== null ? (
           <p className="discreet text-sm">{empty ? EMPTY_COPY : `${formatDisplay(balance, 18)} BNB`}</p>
         ) : null}
-        {!empty ? (
+        {!empty || sweptHere ? (
           <>
             <Field label="Your BSC address">
-              <input id="claim-destination" name="destination" className={inputClass} value={to} onChange={(event) => setTo(event.target.value)} placeholder="0x…" />
+              <input id="claim-destination" name="destination" className={inputClass} value={to} onChange={(event) => setTo(event.target.value)} placeholder="0x…" disabled={sweptHere} />
             </Field>
-            <Primary disabled={busy || balance === null} onClick={sweep}>
+            <Primary disabled={busy || balance === null || sweptHere} onClick={sweep}>
               Sweep
             </Primary>
           </>

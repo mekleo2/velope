@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Primary } from "@/components/kit";
+import { MaskedLink } from "@/components/masked-link";
 import { formatPretty, formatUnits } from "@/lib/client/pocket";
 import { feeSummary } from "@/lib/client/suite";
 import type { QuoteEnvelope } from "@/lib/types";
@@ -17,7 +18,7 @@ function humanAtomic(value: string | undefined, decimals?: number) {
   return formatPretty(formatUnits(value, decimals));
 }
 
-export type ReviewPhase = "review" | "signing" | "sent";
+export type ReviewPhase = "quoting" | "review" | "signing" | "sent";
 
 export type SentPayment = {
   amount: string;
@@ -25,6 +26,7 @@ export type SentPayment = {
   recipient: string;
   phase?: "sent" | "funding" | "ready" | "failed";
   detail?: string;
+  claimUrl?: string;
 };
 
 function shortRecipient(address: string) {
@@ -60,6 +62,8 @@ export function QuotePreview({
   error,
   batch,
   signDisabled = false,
+  quoting = false,
+  progress = "",
 }: {
   fromSymbol: string;
   toSymbol: string;
@@ -76,12 +80,14 @@ export function QuotePreview({
   receiptHref?: string;
   onDone?: () => void;
   error?: string;
-  batch?: { count: number; total: string; lines: string[]; fees: string } | null;
+  batch?: { count: number; spend: string; receive: string; fees: string; lines: string[] } | null;
   signDisabled?: boolean;
+  quoting?: boolean;
+  progress?: string;
 }) {
   const [open, setOpen] = useState(false);
   const signing = phase === "signing";
-  const dismiss = phase === "sent" ? onDone : signing ? undefined : onCancel;
+  const dismiss = phase === "sent" || signing || quoting ? undefined : onCancel;
 
   if (phase === "sent") {
     const amount = sent?.amount?.trim() ?? "";
@@ -91,19 +97,41 @@ export function QuotePreview({
     const line = summary && recipient ? `${summary} -> ${recipient}` : summary || recipient;
     const heading = sent?.phase === "funding" ? "Funding on BSC..." : sent?.phase === "ready" ? "Ready to claim" : sent?.phase === "failed" ? "Funding failed" : "Payment sent";
     return (
-      <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" onClick={() => onDone?.()}>
-        <div className="w-full max-w-lg rounded-xl border border-white/10 bg-[#141619] p-5 text-center" role="dialog" aria-modal="true" aria-label={heading} onClick={(event) => event.stopPropagation()}>
+      <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center">
+        <div className="relative w-full max-w-lg rounded-xl border border-white/10 bg-[#141619] p-5 text-center" role="dialog" aria-modal="true" aria-label={heading}>
+          <button type="button" className="absolute right-3 top-3 inline-flex h-10 w-10 items-center justify-center rounded-lg text-lg text-secondary hover:bg-[#22262C] hover:text-fg" aria-label="Close" onClick={() => onDone?.()}>
+            ×
+          </button>
           <div className={`mx-auto flex h-14 w-14 items-center justify-center ${sent?.phase === "failed" ? "text-danger" : "text-ok"}`}>
             <Check />
           </div>
           <h2 className="mt-2 text-xl font-medium">{heading}</h2>
           {line ? <p className="discreet mt-2 font-mono text-sm tabular-nums">{line}</p> : null}
           {sent?.detail ? <p className="mt-2 text-sm text-secondary">{sent.detail}</p> : null}
+          {sent?.claimUrl ? (
+            <div className="mt-4 text-left">
+              <MaskedLink url={sent.claimUrl} />
+            </div>
+          ) : null}
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Link href={receiptHref} className="inline-flex h-11 items-center rounded-lg border border-white/10 px-4 text-sm hover:bg-[#22262C]" onClick={() => onDone?.()}>
               View receipt
             </Link>
             <Primary type="button" onClick={() => onDone?.()}>Done</Primary>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (quoting) {
+    return (
+      <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center">
+        <div className="w-full max-w-lg rounded-xl border border-white/10 bg-[#141619] p-5" role="dialog" aria-modal="true" aria-label="Quoting recipients">
+          <h2 className="text-xl font-medium">Quoting recipients...</h2>
+          <div className="mt-4 flex items-center gap-3 text-sm text-secondary">
+            <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/20 border-t-accent" aria-hidden="true" />
+            Fetching a quote for each recipient.
           </div>
         </div>
       </div>
@@ -118,42 +146,59 @@ export function QuotePreview({
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center" onClick={() => dismiss?.()}>
       <div className="w-full max-w-lg rounded-xl border border-white/10 bg-[#141619] p-5" role="dialog" aria-modal="true" aria-label={signing ? "Signing and sending" : "Review before signing"} onClick={(event) => event.stopPropagation()}>
         <h2 className="text-xl font-medium">{signing ? "Signing & sending…" : "Review before signing"}</h2>
-        <dl className="mt-4 grid gap-2 text-sm">
-          <div className="flex justify-between gap-3">
-            <dt className="text-secondary">You spend</dt>
-            <dd className="discreet text-right font-mono tabular-nums">{spend ? `${maxSpend ? "~" : ""}${spend} ${fromSymbol}` : fromSymbol}</dd>
-          </div>
-          <div className="flex justify-between gap-3">
-            <dt className="text-secondary">Estimated receive</dt>
-            <dd className="discreet text-right font-mono tabular-nums">{estimated ? `~${estimated} ${toSymbol}` : toSymbol}</dd>
-          </div>
-          {minimum ? (
-            <div className="flex justify-between gap-3">
-              <dt className="text-secondary">Minimum receive</dt>
-              <dd className="discreet text-right font-mono tabular-nums">{minimum} {toSymbol}</dd>
-            </div>
-          ) : null}
-          <div className="flex items-start justify-between gap-3">
-            <dt className="text-secondary">Fees</dt>
-            <dd className="min-w-0 text-right break-words">{feeSummary(quote, { fromSymbol, toSymbol, fromDecimals, toDecimals })}</dd>
-          </div>
-          <div className="flex justify-between gap-3">
-            <dt className="text-secondary">Refunds</dt>
-            <dd className="text-right">Return to pocket</dd>
-          </div>
-        </dl>
         {batch ? (
-          <div className="mt-3 grid gap-2 text-sm">
-            <p>{batch.count} recipient{batch.count === 1 ? "" : "s"} · total spend {batch.total}</p>
+          <div className="mt-4 grid gap-3 text-sm">
+            <dl className="grid gap-2">
+              <div className="flex justify-between gap-3">
+                <dt className="text-secondary">Recipients</dt>
+                <dd className="font-mono tabular-nums">{batch.count}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-secondary">Total spend</dt>
+                <dd className="discreet text-right font-mono tabular-nums">{batch.spend}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-secondary">Total estimated receive</dt>
+                <dd className="discreet text-right font-mono tabular-nums">{batch.receive}</dd>
+              </div>
+              <div className="flex items-start justify-between gap-3">
+                <dt className="text-secondary">Total fees</dt>
+                <dd className="min-w-0 text-right break-words">{batch.fees}</dd>
+              </div>
+            </dl>
             <ul className="grid gap-1 font-mono text-xs">
               {batch.lines.map((line) => <li key={line} className="break-all">{line}</li>)}
             </ul>
-            <p className="break-words text-secondary">{batch.fees}</p>
             <p className="text-secondary">Signing executes each recipient sequentially and stops cleanly if any row fails.</p>
           </div>
-        ) : null}
+        ) : (
+          <dl className="mt-4 grid gap-2 text-sm">
+            <div className="flex justify-between gap-3">
+              <dt className="text-secondary">You spend</dt>
+              <dd className="discreet text-right font-mono tabular-nums">{spend ? `${maxSpend ? "~" : ""}${spend} ${fromSymbol}` : fromSymbol}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-secondary">Estimated receive</dt>
+              <dd className="discreet text-right font-mono tabular-nums">{estimated ? `~${estimated} ${toSymbol}` : toSymbol}</dd>
+            </div>
+            {minimum ? (
+              <div className="flex justify-between gap-3">
+                <dt className="text-secondary">Minimum receive</dt>
+                <dd className="discreet text-right font-mono tabular-nums">{minimum} {toSymbol}</dd>
+              </div>
+            ) : null}
+            <div className="flex items-start justify-between gap-3">
+              <dt className="text-secondary">Fees</dt>
+              <dd className="min-w-0 text-right break-words">{feeSummary(quote, { fromSymbol, toSymbol, fromDecimals, toDecimals })}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-secondary">Refunds</dt>
+              <dd className="text-right">Return to pocket</dd>
+            </div>
+          </dl>
+        )}
         {hygiene ? <p className={`mt-2 text-sm ${hygiene.level === "warn" ? "text-accent" : "text-ok"}`}>{hygiene.text}</p> : null}
-        {signing ? <p className="mt-3 text-sm text-muted">Waiting for the signature. This window stays open.</p> : null}
+        {signing ? <p className="mt-3 text-sm text-muted">{progress || "Signing locally..."}</p> : null}
         {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
         {signing ? null : (
           <>

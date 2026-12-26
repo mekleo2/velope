@@ -116,7 +116,7 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
             <BadgeCheck size={18} strokeWidth={1.5} />
             Proof & Verify
           </Link>
-          <PocketStatus unlocked={unlocked} backupNote={backupNote} busy={pocket.local.busy} failed={pocket.sessionStatus === "failed"} onLock={lock} onRetry={pocket.retrySession} address={pocket.local.address} />
+          <PocketStatus unlocked={unlocked} name={pocket.local.name} backupNote={backupNote} busy={pocket.local.busy} failed={pocket.sessionStatus === "failed"} onLock={lock} onRetry={pocket.retrySession} address={pocket.local.address} />
         </div>
       </aside>
       <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-line bg-bg/90 px-4 backdrop-blur sm:px-6 lg:px-8">
@@ -141,7 +141,7 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
       </header>
       {menu ? (
         <div className="border-b border-line bg-rail px-4 py-3 lg:hidden">
-          <PocketStatus unlocked={unlocked} backupNote={backupNote} busy={pocket.local.busy} failed={pocket.sessionStatus === "failed"} onLock={lock} onRetry={pocket.retrySession} address={pocket.local.address} />
+          <PocketStatus unlocked={unlocked} name={pocket.local.name} backupNote={backupNote} busy={pocket.local.busy} failed={pocket.sessionStatus === "failed"} onLock={lock} onRetry={pocket.retrySession} address={pocket.local.address} />
           <div className="mt-2 flex items-center justify-between">
             <CafeToggle />
             <Link href="/verify" className="text-sm text-secondary" onClick={() => setMenu(false)}>Proof & Verify</Link>
@@ -191,6 +191,7 @@ function CafeToggle() {
 function PocketStatus({
   unlocked,
   address,
+  name,
   backupNote,
   busy,
   failed,
@@ -199,17 +200,35 @@ function PocketStatus({
 }: {
   unlocked: boolean;
   address?: string | null;
+  name?: string | null;
   backupNote: string;
   busy: boolean;
   failed: boolean;
   onLock: () => void;
   onRetry: () => void;
 }) {
+  const short = unlocked && address ? shortAddress(address) : "";
   return (
     <div className="rounded-xl border border-line bg-surface p-3">
       <div className="flex items-center gap-2">
         <span className={`h-2 w-2 shrink-0 rounded-full ${unlocked ? "bg-ok" : "bg-muted"}`} />
-        <p className="min-w-0 flex-1 truncate font-mono text-sm">{unlocked && address ? shortAddress(address) : busy ? "Unlocking…" : "Locked"}</p>
+        <p className="min-w-0 flex-1 truncate text-sm">
+          {unlocked && address ? (
+            name ? (
+              <>
+                <span>{name}</span>
+                <span className="text-muted"> · </span>
+                <span className="font-mono">{short}</span>
+              </>
+            ) : (
+              <span className="font-mono">{short}</span>
+            )
+          ) : busy ? (
+            "Unlocking…"
+          ) : (
+            "Locked"
+          )}
+        </p>
         {unlocked ? (
           <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-secondary hover:bg-hover hover:text-fg" aria-label="Lock pocket" onClick={onLock}>
             <Lock size={16} strokeWidth={1.5} />

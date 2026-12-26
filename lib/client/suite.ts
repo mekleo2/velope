@@ -1,5 +1,5 @@
 import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
-import { formatUnits, parseUnits } from "@/lib/client/pocket";
+import { formatPretty, formatUnits, parseUnits, quoteDecimals } from "@/lib/client/pocket";
 
 export const PAYOUT_CHAINS = [
   { id: "bsc", label: "BSC", match: ["bsc", "bnb"] },
@@ -164,10 +164,8 @@ export function feeLine() {
 }
 
 function feeAmount(raw: string | undefined, decimals: number | undefined, symbol: string) {
-  if (!raw) return "";
-  if (!/^\d+$/.test(raw) || decimals == null) return "";
-  if (raw === "0") return "";
-  return `${formatUnits(raw, decimals)} ${symbol}`;
+  if (!raw || !/^\d+$/.test(raw) || decimals == null || raw === "0") return "";
+  return `${formatPretty(formatUnits(raw, decimals))} ${symbol}`.trim();
 }
 
 export function feeSummary(
@@ -175,9 +173,11 @@ export function feeSummary(
   options?: { fromSymbol?: string; toSymbol?: string; fromDecimals?: number; toDecimals?: number },
 ) {
   const inner = quote?.quote as { withdrawFee?: string; refundFee?: string } | undefined;
+  const toDecimals = quoteDecimals(quote, "out", options?.toDecimals);
+  const fromDecimals = quoteDecimals(quote, "in", options?.fromDecimals);
   const bits = ["Velope app fee: 0% (no appFees requested)"];
-  const withdrawText = feeAmount(inner?.withdrawFee, options?.toDecimals, options?.toSymbol || "");
-  const refundText = feeAmount(inner?.refundFee, options?.fromDecimals, options?.fromSymbol || "");
+  const withdrawText = feeAmount(inner?.withdrawFee, toDecimals, options?.toSymbol || "");
+  const refundText = feeAmount(inner?.refundFee, fromDecimals, options?.fromSymbol || "");
   if (withdrawText) bits.push(`withdraw ${withdrawText}`);
   if (refundText) bits.push(`refund ${refundText}`);
   if (!withdrawText && !refundText) bits.push("1Click quote includes solver spread/network fee");
@@ -192,8 +192,14 @@ export function batchFeeLine(
   let refund = 0n;
   let sawWithdraw = false;
   let sawRefund = false;
+  let toDecimals = options?.toDecimals;
+  let fromDecimals = options?.fromDecimals;
   for (const quote of quotes) {
     const inner = quote?.quote as { withdrawFee?: string; refundFee?: string } | undefined;
+    const inferredOut = quoteDecimals(quote, "out");
+    const inferredIn = quoteDecimals(quote, "in");
+    if (inferredOut != null) toDecimals = inferredOut;
+    if (inferredIn != null) fromDecimals = inferredIn;
     if (inner?.withdrawFee && /^\d+$/.test(inner.withdrawFee)) {
       withdraw += BigInt(inner.withdrawFee);
       sawWithdraw = true;
@@ -203,15 +209,12 @@ export function batchFeeLine(
       sawRefund = true;
     }
   }
-  return feeSummary(
-    {
-      quote: {
-        ...(sawWithdraw ? { withdrawFee: withdraw.toString() } : {}),
-        ...(sawRefund ? { refundFee: refund.toString() } : {}),
-      },
-    } as QuoteEnvelope,
-    options,
-  );
+  const parts: string[] = [];
+  const withdrawText = feeAmount(sawWithdraw ? withdraw.toString() : "", toDecimals, options?.toSymbol || "");
+  const refundText = feeAmount(sawRefund ? refund.toString() : "", fromDecimals, options?.fromSymbol || "");
+  if (withdrawText) parts.push(withdrawText);
+  if (refundText) parts.push(`refund ${refundText}`);
+  return parts.join(" · ") || "Included in the quote";
 }
 
 export type InvoicePayload = {

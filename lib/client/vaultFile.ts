@@ -17,7 +17,7 @@ const LEGACY_KEYS = ["cipher", "iterations", "iv", "kdf", "salt", "v"];
 const MODERN_KEYS = ["cipher", "format", "iterations", "iv", "kdf", "kind", "salt", "v"];
 const HISTORY_KEYS = ["activity", "contacts", "links"];
 const POCKET_KEYS = ["activity", "address", "backupConfirmed", "backupDirty", "contacts", "createdAt", "links", "privateKeyHex"];
-const POCKET_OPTIONAL = ["formatVersion", "stateHash"];
+const POCKET_OPTIONAL = ["formatVersion", "stateHash", "name"];
 const ACTIVITY_KEYS = ["amount", "assetId", "counterparty", "createdAt", "depositAddress", "id", "kind", "memo", "privateKey", "signedQuote", "status", "statusPayload", "symbol", "txHash"];
 const CONTACT_KEYS = ["address", "chain", "id", "label", "note"];
 const KINDS = new Set<ActivityKind>(["shield", "topup", "swap", "payout", "receive", "cash"]);
@@ -54,6 +54,7 @@ export type PocketPayload = {
   links: ActivityRecord[];
   formatVersion?: 3;
   stateHash?: string;
+  name?: string;
 };
 
 export function assertVaultFilename(name: string) {
@@ -396,6 +397,11 @@ export function validatePocketPayload(value: unknown): PocketPayload {
     if (typeof value.stateHash !== "string" || !/^[a-f0-9]{64}$/.test(value.stateHash)) throw new Error(VAULT_FILE_ERROR);
     stateHash = value.stateHash;
   }
+  let name: string | undefined;
+  if (Object.prototype.hasOwnProperty.call(value, "name")) {
+    const text = safeText(value.name, 24, "text").trim().replace(/\s+/g, " ");
+    if (text) name = text;
+  }
   return {
     privateKeyHex,
     address: derived,
@@ -407,6 +413,7 @@ export function validatePocketPayload(value: unknown): PocketPayload {
     links: recordList(value.links, activityRecord),
     ...(formatVersion ? { formatVersion } : {}),
     ...(stateHash ? { stateHash } : {}),
+    ...(name ? { name } : {}),
   };
 }
 
