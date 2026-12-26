@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { isAddress } from "viem";
 import { useAccount } from "wagmi";
 import { CashLinkActions } from "@/components/cash-link-actions";
-import { useActivePocket } from "@/components/pocket-mode";
+import { UnlockPocketCard, useActivePocket } from "@/components/pocket-mode";
 import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
 import { useDiscreet } from "@/components/discreet";
 import { ProofCard } from "@/components/proof-card";
@@ -18,7 +18,7 @@ import { passphraseAccepted } from "@/lib/client/passphrase";
 import { exportLocalVault, listLocalActivity, listLocalContacts, listLocalLinks, peekLocalKey, renameLocalPocket, saveLocalActivity, saveLocalContact, saveLocalLink } from "@/lib/client/localPocket";
 import { buildReceiptPdf, downloadBlob, offerVaultFile, receiptDownloadName, vaultDownloadName } from "@/lib/client/pdf";
 import { readNativeBalance } from "@/lib/client/cashLink";
-import { cashPhase, cashPhaseLabel, type CashPhase } from "@/lib/client/history";
+import { cashPhase, cashPhaseLabel, cashLinkPending, type CashPhase } from "@/lib/client/history";
 import { localBackupCopy } from "@/lib/client/pocketSync";
 import { PAYOUT_CHAINS } from "@/lib/client/suite";
 import { ACTIVITY_REFRESH, humanActivityAmount, requestBalanceRefresh } from "@/lib/client/pocket";
@@ -83,7 +83,7 @@ export default function ActivityPage() {
   const wallet = useAccount();
   const pocket = useActivePocket();
   const address = pocket.mode === "local" ? pocket.address : wallet.address;
-  const [tab, setTab] = useState<"transactions" | "contacts" | "vault">("transactions");
+  const [tab, setTab] = useState<"transactions" | "cash" | "contacts" | "vault">("transactions");
   const [rows, setRows] = useState<ActivityRecord[]>([]);
   const [links, setLinks] = useState<ActivityRecord[]>([]);
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
@@ -132,6 +132,7 @@ export default function ActivityPage() {
     cash: ActivityRecord[],
     write: (record: ActivityRecord) => Promise<void>,
     writeLink: (record: ActivityRecord) => Promise<void>,
+    live: () => boolean,
   ) {
     const next = [...activity];
     const nextLinks = [...cash];
@@ -140,6 +141,7 @@ export default function ActivityPage() {
       const normalized = row.kind === "cash" ? humanActivityAmount(row.amount) : row.amount;
       let current = normalized === row.amount ? row : { ...row, amount: normalized };
       if (current !== row) {
+        if (!live()) return;
         await write(current);
         if (current.privateKey) await writeLink(current);
       }
@@ -151,6 +153,7 @@ export default function ActivityPage() {
           const body = (await apiGet(`/api/status?${query.toString()}`)) as Record<string, unknown>;
           const { status, txHash } = readFinal(body);
           if (FINAL_STATUS.has(status.toUpperCase())) {
+            if (!live()) return;
             current = { ...current, status, txHash: txHash ?? current.txHash, statusPayload: body };
             await write(current);
             if (current.privateKey) await writeLink(current);
@@ -167,10 +170,12 @@ export default function ActivityPage() {
       const link = nextLinks[index];
       const amount = humanActivityAmount(link.amount);
       if (amount === link.amount) continue;
+      if (!live()) return;
       const updated = { ...link, amount };
       nextLinks[index] = updated;
       if (updated.privateKey) await writeLink(updated);
     }
+    if (!live()) return;
     setRows(next);
     setLinks(nextLinks);
     const holders = nextLinks.filter((link) => link.counterparty && isAddress(link.counterparty));
@@ -189,6 +194,7 @@ export default function ActivityPage() {
         }
       }),
     );
+    if (!live()) return;
     setPhases(flags);
   }
 
@@ -198,11 +204,23 @@ export default function ActivityPage() {
     async function load() {
       try {
       if (pocket.mode === "local") {
-        if (!pocket.local.unlocked) return;
+        if (!pocket.local.unlocked) {
+          if (active) {
+            setRows([]);
+            setLinks([]);
+            setContacts([]);
+            setPhases({});
+            setRevealed("");
+            setReveal(false);
+            setError("");
+          }
+          return;
+        }
         const activity = listLocalActivity();
         const cash = listLocalLinks();
+        if (!active) return;
         setContacts(listLocalContacts());
-        await settle(activity, cash, saveLocalActivity, saveLocalLink);
+        await settle(activity, cash, saveLocalActivity, saveLocalLink, () => active);
         return;
       }
       if (!address) return;
@@ -220,6 +238,7 @@ export default function ActivityPage() {
         cash,
         (record) => saveActivity(signature, account, record),
         (record) => saveCashLink(signature, account, record),
+        () => active,
       );
       } catch (reason) {
         if (active) setError(messageFrom(reason));
@@ -242,7 +261,6 @@ export default function ActivityPage() {
       active = false;
       window.removeEventListener(ACTIVITY_REFRESH, onRefresh);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address, pocket.mode, pocket.local.unlocked]);
 
   function exportReceipt(record: ActivityRecord) {
@@ -308,21 +326,66 @@ export default function ActivityPage() {
   }
 
   const pocketAddress = pocket.address ?? pocket.local.address;
+  const lockedLocal = pocket.mode === "local" && !pocket.local.unlocked;
+  if (
+    lockedLocal &&
+    (rows.length > 0 || links.length > 0 || contacts.length > 0 || revealed || reveal || proofHash || syncOpen || scanOpen || error || Object.keys(phases).length > 0)
+  ) {
+    setRows([]);
+    setLinks([]);
+    setContacts([]);
+    setPhases({});
+    setRevealed("");
+    setReveal(false);
+    setProofHash("");
+    setSyncOpen(false);
+    setScanOpen(false);
+    setError("");
+  }
   const backup = localBackupCopy(pocket.local);
+  const showBackup = pocket.mode === "local" && pocket.local.unlocked;
   const secondary = "h-8 rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-xs hover:bg-[#22262C]";
+
+  function linkPhase(record: ActivityRecord): CashPhase {
+    const key = record.counterparty?.toLowerCase();
+    if (key && phases[key]) return phases[key];
+    return cashPhase(record.status, false);
+  }
+
+  const cashItems = lockedLocal
+    ? []
+    : (() => {
+        const byId = new Map<string, ActivityRecord>();
+        for (const link of links) byId.set(link.id, link);
+        for (const row of rows) {
+          if (row.kind !== "cash") continue;
+          const existing = byId.get(row.id);
+          byId.set(row.id, existing ? { ...row, ...existing, privateKey: existing.privateKey || row.privateKey } : row);
+        }
+        return [...byId.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      })();
+  const activeCash = cashItems.filter((record) => cashLinkPending(linkPhase(record)));
+  const historyCash = cashItems.filter((record) => !cashLinkPending(linkPhase(record)));
+  const pendingCount = activeCash.length;
 
   return (
     <Shell>
       <div className="grid items-start gap-6 lg:grid-cols-12">
         <div className="grid gap-4 lg:col-span-7">
+          {lockedLocal ? (
+            <UnlockPocketCard title="Pocket is locked" detail="Unlock to view transactions, cash links, and contacts saved on this device." />
+          ) : (
           <section className="rounded-xl border border-line bg-surface p-5 sm:p-6">
             <Segmented
               nowrap
               value={tab}
-              onChange={(id) => setTab(id === "contacts" ? "contacts" : id === "vault" ? "vault" : "transactions")}
+              onChange={(id) => {
+                if (id === "contacts" || id === "vault" || id === "cash" || id === "transactions") setTab(id);
+              }}
               options={[
-                { id: "transactions", label: "Transactions" },
-                { id: "contacts", label: "Contacts" },
+                { id: "transactions", label: "Transactions", short: "Txns" },
+                { id: "cash", label: pendingCount ? `Cash Links (${pendingCount})` : "Cash Links", short: pendingCount ? `Cash (${pendingCount})` : "Cash" },
+                { id: "contacts", label: "Contacts", short: "Contacts" },
                 { id: "vault", label: "Vault & Backup", short: "Vault" },
               ]}
             />
@@ -330,8 +393,7 @@ export default function ActivityPage() {
               <div className="mt-5 grid gap-3">
                 <p className="text-sm text-secondary">History, memos, and signed 1Click payloads stay in encrypted browser storage.</p>
                 {!address && pocket.mode === "external" ? <Notice>Connect the wallet that unlocked the pocket.</Notice> : null}
-                {pocket.mode === "local" && !pocket.local.unlocked ? <Notice>Unlock the private pocket to see activity saved on this device.</Notice> : null}
-                {pocket.mode === "local" && !pocket.local.unlocked ? null : !hydrated ? (
+                {!hydrated ? (
                   <p className="text-sm text-secondary">Loading activity...</p>
                 ) : rows.length === 0 ? (
                   <p className="text-sm text-secondary">No local activity yet.</p>
@@ -351,8 +413,6 @@ export default function ActivityPage() {
                             <span className="font-mono text-[11px] tabular-nums text-muted">{new Date(row.createdAt).toLocaleString()}</span>
                           </div>
                         </div>
-                        {row.kind === "cash" && row.counterparty && phases[row.counterparty.toLowerCase()] === "claimed" ? <p className="mt-1 text-xs text-muted">Claimed</p> : null}
-                        {row.kind === "cash" && row.counterparty && phases[row.counterparty.toLowerCase()] === "funding" ? <p className="mt-1 text-xs text-muted">Funding...</p> : null}
                         {row.txHash ? <div className="mt-2"><HashCopy value={row.txHash} /></div> : null}
                         <div className="mt-3 flex flex-wrap gap-2">
                           {row.txHash ? (
@@ -373,16 +433,6 @@ export default function ActivityPage() {
                             )
                           ) : null}
                         </div>
-                        {row.kind === "cash" && row.privateKey ? (
-                          <CashLinkActions
-                            url={claimUrl(row.privateKey)}
-                            phase={(row.counterparty && phases[row.counterparty.toLowerCase()]) || cashPhase(row.status, false)}
-                            account={address ?? ""}
-                            onResolved={(result) => {
-                              void persistCash({ ...row, status: result.status, ...(result.txHash ? { txHash: result.txHash } : {}) });
-                            }}
-                          />
-                        ) : null}
                         {row.txHash ? (
                           <a className="mt-2 inline-block text-xs text-accent" href={`https://bscscan.com/tx/${row.txHash}`} target="_blank" rel="noreferrer">
                             View on BscScan
@@ -392,43 +442,84 @@ export default function ActivityPage() {
                     );
                   })}
                 </ul>
-                {links.filter((link) => link.privateKey && !rows.some((row) => row.id === link.id)).map((link) => {
-                  const phase = (link.counterparty && phases[link.counterparty.toLowerCase()]) || cashPhase(link.status, false);
-                  const tone = phase === "failed" ? "text-danger" : phase === "ready" ? "text-ok" : phase === "cancelled" ? "text-secondary" : "text-muted";
-                  return (
-                    <div key={link.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm">Cash link · <span className="discreet font-mono tabular-nums">{shownAmount(link.amount)} {link.symbol}</span></p>
-                        <span className={`tag ${tone}`}>{cashPhaseLabel(phase)}</span>
-                      </div>
-                      {phase === "ready" ? (
-                        <CashLinkActions
-                          url={claimUrl(link.privateKey)}
-                          phase={phase}
-                          account={address ?? ""}
-                          onResolved={(result) => {
-                            void persistCash({ ...link, status: result.status, ...(result.txHash ? { txHash: result.txHash } : {}) });
-                          }}
-                        />
-                      ) : (
-                        <p className="mt-2 text-sm text-secondary">
-                          {phase === "failed"
-                            ? "Funding failed. Share stays off for this link."
-                            : phase === "claimed"
-                              ? "This link was already swept."
-                              : phase === "cancelled"
-                                ? "Cancelled. The BNB was reclaimed to your pocket."
-                                : "Funding on BSC... Share stays off until it settles."}
-                        </p>
-                      )}
-                      {link.txHash ? (
-                        <a className="mt-2 inline-block text-xs text-accent" href={`https://bscscan.com/tx/${link.txHash}`} target="_blank" rel="noreferrer">
-                          View on BscScan
-                        </a>
-                      ) : null}
-                    </div>
-                  );
-                })}
+              </div>
+            ) : null}
+            {tab === "cash" ? (
+              <div className="mt-5 grid gap-5">
+                <p className="text-sm text-secondary">Unclaimed links stay on this device. The claim URL stays hidden until you reveal it.</p>
+                {!hydrated ? <p className="text-sm text-secondary">Loading cash links...</p> : null}
+                {hydrated && cashItems.length === 0 ? <p className="text-sm text-secondary">No cash links yet.</p> : null}
+                {activeCash.length ? (
+                  <div className="grid gap-2">
+                    <h3 className="text-sm font-medium">Active (unclaimed)</h3>
+                    <ul className="grid gap-2">
+                      {activeCash.map((record) => {
+                        const phase = linkPhase(record);
+                        return (
+                          <li key={record.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3 text-sm">
+                            <div className="flex items-start justify-between gap-3">
+                              <p className="discreet font-mono tabular-nums">{shownAmount(record.amount)} {record.symbol}</p>
+                              <div className="flex shrink-0 flex-col items-end gap-1">
+                                <span className={`tag ${phase === "ready" ? "text-ok" : "text-muted"}`}>{cashPhaseLabel(phase)}</span>
+                                <span className="font-mono text-[11px] tabular-nums text-muted">{new Date(record.createdAt).toLocaleString()}</span>
+                              </div>
+                            </div>
+                            {phase === "funding" ? <p className="mt-2 text-sm text-secondary">Funding on BSC... Share stays off until it settles.</p> : null}
+                            {record.privateKey ? (
+                              <CashLinkActions
+                                url={claimUrl(record.privateKey)}
+                                phase={phase}
+                                account={address ?? ""}
+                                onResolved={(result) => {
+                                  void persistCash({ ...record, status: result.status, ...(result.txHash ? { txHash: result.txHash } : {}) });
+                                }}
+                              />
+                            ) : null}
+                            {record.txHash ? (
+                              <a className="mt-2 inline-block text-xs text-accent" href={`https://bscscan.com/tx/${record.txHash}`} target="_blank" rel="noreferrer">
+                                View on BscScan
+                              </a>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
+                {historyCash.length ? (
+                  <div className="grid gap-2">
+                    <h3 className="text-sm font-medium">History</h3>
+                    <ul className="grid gap-2">
+                      {historyCash.map((record) => {
+                        const phase = linkPhase(record);
+                        const tone = phase === "failed" ? "text-danger" : phase === "cancelled" ? "text-secondary" : "text-ok";
+                        return (
+                          <li key={record.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3 text-sm">
+                            <div className="flex items-start justify-between gap-3">
+                              <p className="discreet font-mono tabular-nums">{shownAmount(record.amount)} {record.symbol}</p>
+                              <div className="flex shrink-0 flex-col items-end gap-1">
+                                <span className={`tag ${tone}`}>{cashPhaseLabel(phase)}</span>
+                                <span className="font-mono text-[11px] tabular-nums text-muted">{new Date(record.createdAt).toLocaleString()}</span>
+                              </div>
+                            </div>
+                            <p className="mt-2 text-sm text-secondary">
+                              {phase === "failed"
+                                ? "Funding failed. Share stays off for this link."
+                                : phase === "cancelled"
+                                  ? "Cancelled. The BNB was reclaimed to your pocket."
+                                  : "This link was already swept."}
+                            </p>
+                            {record.txHash ? (
+                              <a className="mt-2 inline-block text-xs text-accent" href={`https://bscscan.com/tx/${record.txHash}`} target="_blank" rel="noreferrer">
+                                View on BscScan
+                              </a>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
               </div>
             ) : null}
             {tab === "contacts" ? (
@@ -487,7 +578,7 @@ export default function ActivityPage() {
                       : "A connected-wallet file holds history only. Import it with that wallet. The passphrase never leaves this browser."}
                   </p>
                 </div>
-                {pocket.mode === "local" ? <p className={`text-sm ${backup.tone === "ok" ? "text-ok" : "text-warn"}`}>{backup.text}</p> : null}
+                {pocket.mode === "local" && showBackup ? <p className={`text-sm ${backup.tone === "ok" ? "text-ok" : "text-warn"}`}>{backup.text}</p> : null}
                 {pocket.mode === "local" && pocket.local.unlocked ? (
                   <div>
                     <p className="text-sm text-secondary">Pocket name</p>
@@ -651,7 +742,8 @@ export default function ActivityPage() {
               </div>
             ) : null}
           </section>
-          {error ? <Notice tone="danger">{error}</Notice> : null}
+          )}
+          {error && !lockedLocal ? <Notice tone="danger">{error}</Notice> : null}
         </div>
         <aside className="grid gap-4 lg:sticky lg:top-20 lg:col-span-5">
           <PocketBalances />
@@ -668,12 +760,14 @@ export default function ActivityPage() {
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-secondary">Backup</dt>
-                <dd className={`text-right ${pocket.mode !== "local" ? "text-secondary" : backup.tone === "ok" ? "text-ok" : "text-warn"}`}>{pocket.mode === "local" ? backup.text : "Wallet history"}</dd>
+                <dd className={`text-right ${!showBackup ? "text-secondary" : backup.tone === "ok" ? "text-ok" : "text-warn"}`}>{showBackup ? backup.text : pocket.mode === "local" ? "Locked" : "Wallet history"}</dd>
               </div>
             </dl>
-            <button type="button" className="mt-4 text-sm text-secondary hover:text-fg" onClick={() => setTab("vault")}>
-              Manage in Vault →
-            </button>
+            {!lockedLocal ? (
+              <button type="button" className="mt-4 text-sm text-secondary hover:text-fg" onClick={() => setTab("vault")}>
+                Manage in Vault →
+              </button>
+            ) : null}
             {pocket.mode === "local" && pocket.local.unlocked ? (
               <button
                 type="button"

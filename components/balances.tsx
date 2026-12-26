@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useAccount } from "wagmi";
 import { Notice } from "@/components/ui";
 import { RefreshButton } from "@/components/feedback";
@@ -16,6 +17,7 @@ export function PocketBalances() {
   const [error, setError] = useState("");
   const [updatedAt, setUpdatedAt] = useState(0);
   const inflight = useRef(false);
+  const locked = pocket.mode === "local" && !pocket.local.unlocked;
 
   async function load(quiet = false) {
     if (!pocket.local.ready && pocket.mode === "local") return;
@@ -67,6 +69,12 @@ export function PocketBalances() {
   }
 
   useEffect(() => {
+    if (locked) {
+      setLines([]);
+      setError("");
+      setUpdatedAt(0);
+      return;
+    }
     const localPending = pocket.mode === "local" && pocket.local.unlocked && pocket.sessionStatus !== "ready";
     if (localPending && pocket.sessionStatus !== "failed") {
       setLines(["Opening the pocket session…"]);
@@ -83,9 +91,10 @@ export function PocketBalances() {
     window.addEventListener(BALANCE_REFRESH, onRefresh);
     return () => window.removeEventListener(BALANCE_REFRESH, onRefresh);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [address, pocket.sessionStatus, pocket.local.ready, pocket.local.saved, pocket.local.unlocked, isConnected, pocket.mode]);
+  }, [address, pocket.sessionStatus, pocket.local.ready, pocket.local.saved, pocket.local.unlocked, isConnected, pocket.mode, locked]);
 
   useEffect(() => {
+    if (locked) return;
     const ready = Boolean(address) && pocket.sessionStatus !== "opening" && !(pocket.mode === "local" && pocket.sessionStatus === "failed");
     if (!ready) return;
     let timer = 0;
@@ -111,7 +120,19 @@ export function PocketBalances() {
       document.removeEventListener("visibilitychange", onVisible);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [address, pocket.sessionStatus, pocket.mode]);
+  }, [address, pocket.sessionStatus, pocket.mode, locked]);
+
+  if (locked) {
+    return (
+      <div className="rounded-xl border border-line bg-surface p-5">
+        <h2 className="text-base font-medium">Pocket balances</h2>
+        <p className="mt-3 text-sm text-secondary">Pocket is locked</p>
+        <Link href="/" className="mt-4 inline-flex h-10 items-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover">
+          Unlock
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="rounded-xl border border-line bg-surface p-5">

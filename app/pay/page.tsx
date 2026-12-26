@@ -8,7 +8,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { useAccount, useSendTransaction, useWriteContract } from "wagmi";
 import { bsc as bscChain } from "wagmi/chains";
 import { ScanQrButton } from "@/components/scan-qr-button";
-import { MaskedLink } from "@/components/masked-link";
+import { CashLinkActions } from "@/components/cash-link-actions";
 import { CopyButton } from "@/components/feedback";
 import { QrFrame } from "@/components/qr-frame";
 import { PocketBalances } from "@/components/balances";
@@ -21,6 +21,7 @@ import {
   formatDisplay,
   formatPretty,
   formatUnits,
+  humanActivityAmount,
   insufficientBalance,
   isNativeToken,
   parseBalances,
@@ -35,16 +36,19 @@ import {
   spendableBalances,
   spendAtoms,
   amountsShortfall,
+  ACTIVITY_REFRESH,
   BALANCE_REFRESH,
   type PocketBalance,
 } from "@/lib/client/pocket";
-import { listLocalActivity, listLocalContacts, pauseAutoLock, resumeAutoLock, saveActiveRecord } from "@/lib/client/localPocket";
+import { listLocalActivity, listLocalContacts, listLocalLinks, pauseAutoLock, resumeAutoLock, saveActiveRecord } from "@/lib/client/localPocket";
+import { readNativeBalance } from "@/lib/client/cashLink";
+import { cashPhase, cashLinkPending, cashPhaseLabel, type CashPhase } from "@/lib/client/history";
 import { readUnlockSignature } from "@/lib/client/session";
 import { QuotePreview, type ReviewPhase, type SentPayment } from "@/components/quote-preview";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
 import { batchFeeLine, bnbAmountForUsd, bnbToken, decodeFragment, exactBaseUnits, hygieneCheck, parseCsv, payoutIssues, PAYOUT_CHAINS, tokensForChain, type InvoicePayload } from "@/lib/client/suite";
-import { listActivity, listContacts } from "@/lib/client/vault";
-import type { ContactRecord, QuoteEnvelope, TokenInfo } from "@/lib/types";
+import { listActivity, listCashLinks, listContacts } from "@/lib/client/vault";
+import type { ActivityRecord, ContactRecord, QuoteEnvelope, TokenInfo } from "@/lib/types";
 
 type Row = { address: string; amount: string; memo: string; state: string };
 type Job = {
@@ -210,7 +214,7 @@ function InvoiceScreen({ invoice }: { invoice: InvoicePayload }) {
         ) : null}
         {!invoice.amount ? (
           <Field label="Amount">
-            <input id="invoice-amount" name="amount" className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+            <input id="invoice-amount" name="amount" autoComplete="off" className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
           </Field>
         ) : null}
         <div className="flex justify-center">
@@ -246,7 +250,7 @@ function PayoutScreen() {
   const [rows, setRows] = useState<Row[]>([empty()]);
   const [csv, setCsv] = useState("");
   const [cashAmount, setCashAmount] = useState("");
-  const [claimUrl, setClaimUrl] = useState("");
+  const [activeLinks, setActiveLinks] = useState<Array<{ row: ActivityRecord; phase: CashPhase }>>([]);
   const [splitOn, setSplitOn] = useState(false);
   const [weights, setWeights] = useState(defaultWeights(3));
   const [busy, setBusy] = useState(false);
@@ -360,6 +364,58 @@ function PayoutScreen() {
     const bnb = balances.find((row) => row.symbol.toUpperCase() === "BNB");
     if (bnb) setFromId(bnb.assetId);
   }, [payTab, balances]);
+
+  useEffect(() => {
+    let alive = true;
+    async function loadLinks() {
+      if (payTab !== "cash" || !address || (mode === "local" && !pocket.local.unlocked)) {
+        if (alive) setActiveLinks([]);
+        return;
+      }
+      try {
+        const account = address.toLowerCase();
+        const records = mode === "local"
+          ? listLocalLinks()
+          : await (async () => {
+              const signature = readUnlockSignature();
+              return signature ? listCashLinks(signature, account) : [];
+            })();
+        const resolved = await Promise.all(
+          records.filter((row) => row.privateKey).map(async (row) => {
+            let phase = cashPhase(row.status, false);
+            if (row.counterparty && isAddress(row.counterparty) && (phase === "ready" || (row.status ?? "").toUpperCase() === "SUCCESS")) {
+              try {
+                const balance = await readNativeBalance(row.counterparty as `0x${string}`);
+                phase = cashPhase(row.status, balance === 0n);
+              } catch {
+                phase = cashPhase(row.status, false);
+              }
+            }
+            return { row, phase };
+          }),
+        );
+        if (!alive) return;
+        setActiveLinks(
+          resolved
+            .filter((item) => cashLinkPending(item.phase))
+            .sort((a, b) => Date.parse(b.row.createdAt) - Date.parse(a.row.createdAt)),
+        );
+      } catch {
+        if (alive) setActiveLinks([]);
+      }
+    }
+    void loadLinks();
+    const refresh = () => {
+      void loadLinks();
+    };
+    window.addEventListener(ACTIVITY_REFRESH, refresh);
+    window.addEventListener(BALANCE_REFRESH, refresh);
+    return () => {
+      alive = false;
+      window.removeEventListener(ACTIVITY_REFRESH, refresh);
+      window.removeEventListener(BALANCE_REFRESH, refresh);
+    };
+  }, [payTab, address, mode, pocket.local.unlocked]);
 
   useEffect(() => {
     function apply(explicit?: string, force = false) {
@@ -680,6 +736,27 @@ function PayoutScreen() {
         const depositAddress = job.envelope?.quote?.depositAddress;
         if (!depositAddress) throw new Error("Verified quote did not include a deposit address.");
         if (job.row >= 0) update(job.row, { state: "Waiting for signature" });
+        const cash = Boolean(job.privateKey) && heldKey(job.payoutTo, "cash-link") === job.privateKey;
+        const fresh = Boolean(job.privateKey) && heldKey(job.payoutTo, "fresh-wallet") === job.privateKey;
+        const recordId = crypto.randomUUID();
+        if (cash && job.privateKey) {
+          await saveActiveRecord(mode, account, {
+            id: recordId,
+            kind: "cash",
+            createdAt: new Date().toISOString(),
+            memo: job.memo,
+            amount: job.amount,
+            symbol: job.toSymbol,
+            assetId: job.destination,
+            counterparty: job.payoutTo.toLowerCase(),
+            depositAddress,
+            status: "FUNDING",
+            signedQuote: job.envelope ?? undefined,
+            privateKey: job.privateKey,
+          });
+          cashRecordId = recordId;
+          if (typeof window !== "undefined") window.dispatchEvent(new Event(ACTIVITY_REFRESH));
+        }
         setProgress("Signing locally...");
         await signIntent({
           depositAddress,
@@ -692,12 +769,9 @@ function PayoutScreen() {
         const status = await pollStatus(depositAddress, job.envelope?.quote?.depositMemo);
         const payload = status?.statusPayload as { status?: string; swapDetails?: { destinationChainTxHashes?: Array<{ hash?: string }> } };
         const txHash = payload?.swapDetails?.destinationChainTxHashes?.find((item) => item.hash?.startsWith("0x"))?.hash;
-        const cash = Boolean(job.privateKey) && heldKey(job.payoutTo, "cash-link") === job.privateKey;
-        const fresh = Boolean(job.privateKey) && heldKey(job.payoutTo, "fresh-wallet") === job.privateKey;
         const name = (payload?.status ?? "").toUpperCase();
-        const recordId = crypto.randomUUID();
         const record = {
-          id: recordId,
+          id: cash ? cashRecordId || recordId : recordId,
           kind: cash ? ("cash" as const) : ("payout" as const),
           createdAt: new Date().toISOString(),
           memo: job.memo,
@@ -731,7 +805,6 @@ function PayoutScreen() {
         if (job.row >= 0) update(job.row, { state: name === "FAILED" || name === "REFUNDED" ? "Failed" : name === "SUCCESS" ? "Submitted" : "Funding on BSC..." });
       }
       if (fundedLink) {
-        setClaimUrl(fundedLink);
         summary.claimUrl = fundedLink;
         summary.recordId = cashRecordId;
       }
@@ -743,6 +816,7 @@ function PayoutScreen() {
       resetPayoutForm();
       setReviewPhase("sent");
       requestBalanceRefresh();
+      if (typeof window !== "undefined") window.dispatchEvent(new Event(ACTIVITY_REFRESH));
     } catch (reason) {
       setReviewPhase("review");
       setError(messageFrom(reason));
@@ -775,6 +849,9 @@ function PayoutScreen() {
       return "";
     }
   })();
+  useEffect(() => {
+    if (!summaryAmount) setHygiene(null);
+  }, [summaryAmount]);
   const batchView = reviewKind === "batch" && jobs
     ? (() => {
         const visible = jobs.filter((job) => job.row >= 0);
@@ -853,7 +930,6 @@ function PayoutScreen() {
               onChange={(id) => {
                 clearEphemeral();
                 setFreshCredentials(null);
-                setClaimUrl("");
                 setShortfall("");
                 const next = id === "batch" ? "batch" : id === "cash" ? "cash" : "send";
                 if (next === "cash") cashTouched.current = false;
@@ -862,7 +938,7 @@ function PayoutScreen() {
               options={[
                 { id: "send", label: "Send" },
                 { id: "batch", label: "Batch / CSV" },
-                { id: "cash", label: "BNB Cash Link (native BNB only)", short: "BNB link" },
+                { id: "cash", label: "BNB Cash Link", short: "Cash" },
               ]}
             />
             {balancesReady && balances.length === 0 ? (
@@ -890,7 +966,7 @@ function PayoutScreen() {
                     </p>
                   ) : null}
                   <div className="flex gap-2">
-                    <input id="pay-recipient" name="recipient" className={inputClass} value={rows[0]?.address ?? ""} onChange={(event) => update(0, { address: event.target.value })} placeholder="0x…" />
+                    <input id="pay-recipient" name="recipient" autoComplete="off" className={inputClass} value={rows[0]?.address ?? ""} onChange={(event) => update(0, { address: event.target.value })} placeholder="0x…" />
                     <ScanQrButton compact />
                   </div>
                   {contacts.length > 0 ? (
@@ -905,7 +981,7 @@ function PayoutScreen() {
                 {requestWarning ? <Notice>{requestWarning}</Notice> : null}
                 <Field label="Amount">
                   <div className="flex gap-2">
-                    <input id="pay-amount" name="amount" className={`${inputClass} discreet`} value={rows[0]?.amount ?? ""} onChange={(event) => update(0, { amount: event.target.value })} placeholder="0.00" />
+                    <input id="pay-amount" name="amount" autoComplete="off" className={`${inputClass} discreet`} value={rows[0]?.amount ?? ""} onChange={(event) => update(0, { amount: event.target.value })} placeholder="0.00" />
                     {from ? (
                       <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={() => update(0, { amount: formatUnits(from.raw, from.decimals) })}>
                         Max
@@ -1063,12 +1139,12 @@ function PayoutScreen() {
                   <div key={index} className="grid gap-2 rounded-xl border border-white/10 bg-[#1B1E23] p-3">
                     <Field label={`Recipient ${index + 1}`}>
                       <div className="flex gap-2">
-                        <input id={`batch-recipient-${index}`} name={`recipient-${index}`} className={inputClass} value={row.address} onChange={(event) => update(index, { address: event.target.value })} placeholder="0x…" />
+                        <input id={`batch-recipient-${index}`} name={`recipient-${index}`} autoComplete="off" className={inputClass} value={row.address} onChange={(event) => update(index, { address: event.target.value })} placeholder="0x…" />
                         {index === 0 ? <ScanQrButton compact /> : null}
                       </div>
                     </Field>
                     <Field label="Amount">
-                      <input id={`batch-amount-${index}`} name={`amount-${index}`} className={`${inputClass} discreet`} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} placeholder="0.00" />
+                      <input id={`batch-amount-${index}`} name={`amount-${index}`} autoComplete="off" className={`${inputClass} discreet`} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} placeholder="0.00" />
                     </Field>
                     <Field label="Memo">
                       <input id={`batch-memo-${index}`} name={`memo-${index}`} className={`${inputClass} discreet`} value={row.memo} onChange={(event) => update(index, { memo: event.target.value })} />
@@ -1140,10 +1216,9 @@ function PayoutScreen() {
                   <p className="mt-2 text-sm text-secondary">Fund from any pocket token — recipient always sweeps native BNB.</p>
                 </Field>
                 <Field label="BNB they can claim">
-                  <input id="cash-amount" name="amount" className={`${inputClass} discreet`} value={cashAmount} onChange={(event) => setCashAmount(event.target.value)} placeholder="0.00" />
+                  <input id="cash-amount" name="amount" autoComplete="off" className={`${inputClass} discreet`} value={cashAmount} onChange={(event) => setCashAmount(event.target.value)} placeholder="0.00" />
                 </Field>
                 <Primary disabled={!address || busy} onClick={reviewCash}>Review cash link</Primary>
-                {claimUrl ? <MaskedLink url={claimUrl} /> : <p className="text-sm text-secondary">The claim link appears after the funding payout is submitted.</p>}
               </div>
             ) : null}
             {error ? <div className="mt-4 grid gap-1">{error.split("\n").map((line) => <Notice key={line} tone="danger">{line}</Notice>)}</div> : null}
@@ -1175,10 +1250,49 @@ function PayoutScreen() {
               <span className="tag text-ok">0 BSC gas inside pocket</span>
               <span className="tag">Refunds stay in pocket</span>
             </div>
-            <p className={`mt-3 text-sm ${hygiene?.level === "warn" ? "text-warn" : "text-secondary"}`}>
-              {hygiene?.text ?? "Off-chain settlement. A public payout on BSC does not reveal the pocket balance."}
+            <p className={`mt-3 text-sm ${summaryAmount && hygiene?.level === "warn" ? "text-warn" : "text-secondary"}`}>
+              {summaryAmount && hygiene ? hygiene.text : "Off-chain settlement. A public payout on BSC does not reveal the pocket balance."}
             </p>
           </section>
+          {payTab === "cash" && activeLinks.length ? (
+            <section className="rounded-xl border border-line bg-surface p-5">
+              <h2 className="text-base font-medium">Active cash links</h2>
+              <ul className="mt-3 grid gap-2">
+                {activeLinks.map(({ row, phase }) => (
+                  <li key={row.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3 text-sm">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="discreet font-mono tabular-nums">{humanActivityAmount(row.amount)} {row.symbol}</p>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <span className={`tag ${phase === "ready" ? "text-ok" : "text-muted"}`}>{cashPhaseLabel(phase)}</span>
+                        <span className="font-mono text-[11px] tabular-nums text-muted">{new Date(row.createdAt).toLocaleString()}</span>
+                      </div>
+                    </div>
+                    {phase === "funding" ? <p className="mt-2 text-xs text-secondary">Funding on BSC... Share stays off until it settles.</p> : null}
+                    {row.privateKey ? (
+                      <CashLinkActions
+                        variant="compact"
+                        url={typeof window === "undefined" ? "" : `${window.location.origin}/claim#${row.privateKey}`}
+                        phase={phase}
+                        account={address ?? ""}
+                        onResolved={(result) => {
+                          if (!address) return;
+                          const account = address.toLowerCase();
+                          void saveActiveRecord(mode, account, {
+                            ...row,
+                            status: result.status,
+                            ...(result.txHash ? { txHash: result.txHash } : {}),
+                          }).then(() => {
+                            requestBalanceRefresh();
+                            window.dispatchEvent(new Event(ACTIVITY_REFRESH));
+                          });
+                        }}
+                      />
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
         </aside>
       </div>
       {quoting || jobs || sentPayment ? (
@@ -1226,6 +1340,7 @@ function PayoutScreen() {
               if (!current) return;
               await saveActiveRecord(mode, account, { ...current, status: result.status, ...(result.txHash ? { txHash: result.txHash } : {}) });
               requestBalanceRefresh();
+              if (typeof window !== "undefined") window.dispatchEvent(new Event(ACTIVITY_REFRESH));
             })();
           }}
           onCancel={() => {

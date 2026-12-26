@@ -122,12 +122,12 @@ export default function ClaimPage() {
         ) : balance !== null ? (
           <p className="discreet text-sm">{empty ? EMPTY_COPY : `${formatDisplay(balance, 18)} BNB`}</p>
         ) : null}
-        {!empty || sweptHere ? (
+        {!empty && !sweptHere ? (
           <>
             <Field label="Your BSC address">
-              <input id="claim-destination" name="destination" className={inputClass} value={to} onChange={(event) => setTo(event.target.value)} placeholder="0x…" disabled={sweptHere} />
+              <input id="claim-destination" name="destination" className={inputClass} value={to} onChange={(event) => setTo(event.target.value)} placeholder="0x…" />
             </Field>
-            <Primary disabled={busy || balance === null || sweptHere} onClick={sweep}>
+            <Primary disabled={busy || balance === null} onClick={sweep}>
               Sweep
             </Primary>
           </>

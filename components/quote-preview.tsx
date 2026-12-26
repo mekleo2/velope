@@ -115,21 +115,35 @@ export function QuotePreview({
                 : "Payment sent";
     return (
       <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center">
-        <div className="relative w-full max-w-lg rounded-xl border border-white/10 bg-[#141619] p-5 text-center" role="dialog" aria-modal="true" aria-label={heading}>
-          <button type="button" className="absolute right-3 top-3 inline-flex h-10 w-10 items-center justify-center rounded-lg text-lg text-secondary hover:bg-[#22262C] hover:text-fg" aria-label="Close" onClick={() => onDone?.()}>
+        <div className="relative w-full max-w-lg rounded-xl border border-white/10 bg-[#141619] p-6 text-center" role="dialog" aria-modal="true" aria-label={heading}>
+          <button
+            type="button"
+            className="absolute right-4 top-4 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 text-lg leading-none text-secondary transition hover:border-white/40 hover:bg-[#22262C] hover:text-fg"
+            aria-label="Close"
+            onClick={() => onDone?.()}
+          >
             ×
           </button>
-          <div className={`mx-auto flex h-14 w-14 items-center justify-center ${sent?.phase === "failed" ? "text-danger" : "text-ok"}`}>
+          <div className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-white/10 ${sent?.phase === "failed" ? "text-danger" : "text-ok"}`}>
             <Check />
           </div>
-          <h2 className="mt-2 text-xl font-medium">{heading}</h2>
-          {line ? <p className="discreet mt-2 font-mono text-sm tabular-nums">{line}</p> : null}
-          {sent?.detail ? <p className="mt-2 text-sm text-secondary">{sent.detail}</p> : null}
-          {sent?.claimUrl && sent.phase === "ready" && onCashResolved ? (
-            <div className="mt-4 text-left">
-              <CashLinkActions url={sent.claimUrl} phase="ready" account={account} onResolved={onCashResolved} />
-            </div>
-          ) : null}
+          <h2 className="mt-3 text-xl font-medium">{heading}</h2>
+          {sent?.phase === "ready" ? (
+            <>
+              {line ? <p className="mx-auto mt-2 max-w-full truncate text-sm">{`${summary} funded on BSC${recipient ? ` · ${recipient}` : ""}`}</p> : null}
+              <p className="mt-1 text-sm text-muted">Link hidden by default — copy or share directly.</p>
+              {sent.claimUrl && onCashResolved ? (
+                <div className="mt-4">
+                  <CashLinkActions url={sent.claimUrl} phase="ready" account={account} variant="modal" onResolved={onCashResolved} />
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {line ? <p className="discreet mt-2 font-mono text-sm tabular-nums">{line}</p> : null}
+              {sent?.detail ? <p className="mt-2 text-sm text-secondary">{sent.detail}</p> : null}
+            </>
+          )}
           {sent?.txHash ? (
             <p className="mt-3 text-sm">
               <a className="text-accent" href={`https://bscscan.com/tx/${sent.txHash}`} target="_blank" rel="noreferrer">
@@ -137,11 +151,17 @@ export function QuotePreview({
               </a>
             </p>
           ) : null}
-          <div className="mt-4 flex flex-wrap justify-center gap-2">
-            <Link href={receiptHref} className="inline-flex h-11 items-center rounded-lg border border-white/10 px-4 text-sm hover:bg-[#22262C]" onClick={() => onDone?.()}>
+          <div className="mt-5 flex items-center justify-center gap-3">
+            <Link href={receiptHref} className="inline-flex h-10 items-center rounded-lg border border-white/10 px-4 text-sm hover:bg-[#22262C]" onClick={() => onDone?.()}>
               View receipt
             </Link>
-            <Primary type="button" onClick={() => onDone?.()}>Done</Primary>
+            {sent?.phase === "ready" ? (
+              <button type="button" className="h-10 px-3 text-sm text-secondary hover:text-fg" onClick={() => onDone?.()}>
+                Done
+              </button>
+            ) : (
+              <Primary type="button" onClick={() => onDone?.()}>Done</Primary>
+            )}
           </div>
         </div>
       </div>

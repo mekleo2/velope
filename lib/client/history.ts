@@ -16,3 +16,7 @@ export function cashPhaseLabel(phase: CashPhase) {
   if (phase === "cancelled") return "Cancelled";
   return "Ready to claim";
 }
+
+export function cashLinkPending(phase: CashPhase) {
+  return phase === "funding" || phase === "ready";
+}
