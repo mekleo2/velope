@@ -10,7 +10,7 @@ import { usePocketBalances } from "@/components/balance-store";
 import { Field, Notice, PercentInput, Primary, Segmented, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { findSwapToken, swapTokens } from "@/lib/client/invoice";
-import { formatDisplay, formatPretty, formatUnits, amountsShortfall, parseTokens, parseUnits, pollStatus, preferredSpendAsset, quoteOf, quoteSpend, requestBalanceRefresh, signIntent, spendAtoms } from "@/lib/client/pocket";
+import { formatDisplay, formatPretty, amountsShortfall, maxSpendAmount, parseTokens, parseUnits, pollStatus, preferredSpendAsset, quoteOf, quoteSpend, requestBalanceRefresh, signIntent, spendAtoms } from "@/lib/client/pocket";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
 import { saveActiveRecord } from "@/lib/client/localPocket";
 
@@ -261,7 +261,7 @@ export default function SwapPage() {
                   <input id="swap-amount" name="amount" autoComplete="off" className={`${inputClass} discreet`} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
                   <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={() => {
                     const source = balances.find((row) => row.assetId === fromId);
-                    if (source) setAmount(formatUnits(source.raw, source.decimals));
+                    if (source) setAmount(maxSpendAmount(source.raw, source.decimals, source.symbol));
                   }}>
                     Max
                   </button>

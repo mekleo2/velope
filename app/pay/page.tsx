@@ -15,6 +15,7 @@ import { PocketBalances } from "@/components/balances";
 import { CreditBanner, usePocketBalances } from "@/components/balance-store";
 import { UnlockPocketCard, useActivePocket } from "@/components/pocket-mode";
 import { Field, Notice, PercentInput, Primary, Segmented, Shell, Card, inputClass } from "@/components/kit";
+import { bscAsset, RecipientChainSelect } from "@/components/one-click-networks";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
 import { bscToken, networkLabel } from "@/lib/client/invoice";
 import { formatWalletError } from "@/lib/client/wallet-error";
@@ -25,6 +26,7 @@ import {
   humanActivityAmount,
   insufficientBalance,
   isNativeToken,
+  maxSpendAmount,
   parseTokens,
   pollStatus,
   preferredSpendAsset,
@@ -45,7 +47,7 @@ import { cashPhase, cashLinkPending, cashPhaseLabel, type CashPhase } from "@/li
 import { readUnlockSignature } from "@/lib/client/session";
 import { QuotePreview, type ReviewPhase, type SentPayment } from "@/components/quote-preview";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
-import { batchFeeLine, bnbAmountForUsd, bnbToken, decodeFragment, exactBaseUnits, hygieneCheck, parseCsv, payoutIssues, PAYOUT_CHAINS, tokensForChain, type InvoicePayload } from "@/lib/client/suite";
+import { batchFeeLine, bnbAmountForUsd, bnbToken, decodeFragment, exactBaseUnits, hygieneCheck, parseCsv, payoutIssues, tokensForChain, type InvoicePayload } from "@/lib/client/suite";
 import { listActivity, listCashLinks, listContacts } from "@/lib/client/vault";
 import type { ActivityRecord, ContactRecord, QuoteEnvelope, TokenInfo } from "@/lib/types";
 
@@ -277,6 +279,7 @@ function PayoutScreen() {
   const ephemeral = useRef<EphemeralKey | null>(null);
   const cashTouched = useRef(false);
   const fromTouched = useRef(false);
+  const destTouched = useRef(false);
 
   function clearEphemeral() {
     ephemeral.current = null;
@@ -434,6 +437,7 @@ function PayoutScreen() {
         return [{ ...first, address: to, amount: amount || first.amount, memo: note || first.memo }, ...current.slice(1)];
       });
       if (match) {
+        destTouched.current = true;
         setDestId(match.assetId);
         setChain("bsc");
       }
@@ -459,6 +463,24 @@ function PayoutScreen() {
   const destinations = tokensForChain(tokens, chain);
   const from = balances.find((row) => row.assetId === fromId);
   const dest = tokens.find((token) => token.assetId === destId);
+  const fromReady = Boolean(fromId && balances.some((row) => row.assetId === fromId));
+
+  function defaultBatchDestination() {
+    const held = balances.find((row) => row.assetId === fromId);
+    const matched = held && held.blockchain.toLowerCase() === "bsc" ? bscAsset(tokens, held.symbol) : null;
+    return matched ?? bscAsset(tokens, "USDT") ?? bscAsset(tokens);
+  }
+
+  useEffect(() => {
+    if (payTab !== "batch" || !tokens.length) return;
+    setDestId((current) => {
+      const chosen = tokens.find((token) => token.assetId === current);
+      if (destTouched.current && chosen && chosen.blockchain.toLowerCase() === "bsc") return current;
+      return defaultBatchDestination()?.assetId ?? current;
+    });
+    // defaultBatchDestination reads the latest from/token lists via this effect's deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payTab, tokens, fromId, balances]);
 
   function update(index: number, patch: Partial<Row>) {
     if (typeof patch.address === "string" || typeof patch.amount === "string") clearQuoteError();
@@ -467,6 +489,15 @@ function PayoutScreen() {
       if (!held || held.address.toLowerCase() !== patch.address.trim().toLowerCase()) clearEphemeral();
     }
     setRows((current) => current.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)));
+  }
+
+  function removeRecipient(index: number) {
+    clearQuoteError();
+    setJobs(null);
+    setQuoting(false);
+    setHygiene(null);
+    setReviewPhase("review");
+    setRows((current) => (current.length < 2 ? current : current.filter((_, rowIndex) => rowIndex !== index)));
   }
 
   function fundFresh() {
@@ -661,6 +692,7 @@ function PayoutScreen() {
     setRequestWarning("");
     setRequestSource("velope");
     setExact(false);
+    destTouched.current = false;
     setDestId("");
     setRows((current) => current.map((row, index) => (index === 0 ? { ...row, address: "", amount: "" } : row)));
     clearEphemeral();
@@ -675,6 +707,7 @@ function PayoutScreen() {
     setRequestWarning("");
     setRequestSource("velope");
     setRows([empty()]);
+    destTouched.current = false;
     setDestId("");
     setChain("bsc");
     setExact(false);
@@ -933,7 +966,7 @@ function PayoutScreen() {
               <div className="mt-5 grid gap-4">
                 <Field label="Pay from">
                   <select id="pay-from" name="from" className={inputClass} value={fromId} onChange={(event) => { fromTouched.current = true; clearQuoteError(); setFromId(event.target.value); }}>
-                    <option value="">Choose</option>
+                    {fromReady ? null : <option value="">Choose</option>}
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
                         {row.symbol} · {formatDisplay(row.raw, row.decimals)}
@@ -966,7 +999,7 @@ function PayoutScreen() {
                   <div className="flex gap-2">
                     <input id="pay-amount" name="amount" autoComplete="off" className={`${inputClass} discreet`} value={rows[0]?.amount ?? ""} onChange={(event) => update(0, { amount: event.target.value })} placeholder="0.00" />
                     {from ? (
-                      <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={() => update(0, { amount: formatUnits(from.raw, from.decimals) })}>
+                      <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={() => from && update(0, { amount: maxSpendAmount(from.raw, from.decimals, from.symbol) })}>
                         Max
                       </button>
                     ) : null}
@@ -980,15 +1013,11 @@ function PayoutScreen() {
                   {advancedOpen ? (
                     <div className="grid gap-3 border-t border-white/10 p-3">
                       <Field label="Recipient chain">
-                        <select className={inputClass} value={chain} onChange={(event) => setChain(event.target.value)}>
-                          {PAYOUT_CHAINS.map((entry) => (
-                            <option key={entry.id} value={entry.id}>{entry.label}</option>
-                          ))}
-                        </select>
+                        <RecipientChainSelect className={inputClass} value={chain} onChange={(id) => { clearQuoteError(); setChain(id); }} />
                       </Field>
                       <Field label="They receive">
-                        <select className={inputClass} value={destId} onChange={(event) => setDestId(event.target.value)}>
-                          <option value="">Choose</option>
+                        <select className={inputClass} value={destId} onChange={(event) => { destTouched.current = true; clearQuoteError(); setDestId(event.target.value); }}>
+                          {destId ? null : <option value="">Choose</option>}
                           {destinations.map((token) => (
                             <option key={token.assetId} value={token.assetId}>{token.symbol}</option>
                           ))}
@@ -1095,7 +1124,7 @@ function PayoutScreen() {
                 <p className="text-sm text-secondary">Up to 10 recipients. Each one is a separate signature. Refunds stay in the pocket.</p>
                 <Field label="Pay from">
                   <select id="pay-from" name="from" className={inputClass} value={fromId} onChange={(event) => { fromTouched.current = true; clearQuoteError(); setFromId(event.target.value); }}>
-                    <option value="">Choose</option>
+                    {fromReady ? null : <option value="">Choose</option>}
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
                         {row.symbol} · {formatDisplay(row.raw, row.decimals)}
@@ -1104,22 +1133,23 @@ function PayoutScreen() {
                   </select>
                 </Field>
                 <Field label="Recipient chain">
-                  <select className={inputClass} value={chain} onChange={(event) => setChain(event.target.value)}>
-                    {PAYOUT_CHAINS.map((entry) => (
-                      <option key={entry.id} value={entry.id}>{entry.label}</option>
-                    ))}
-                  </select>
+                  <RecipientChainSelect className={inputClass} value={chain} onChange={(id) => { clearQuoteError(); setJobs(null); setChain(id); }} />
                 </Field>
                 <Field label="They receive">
-                  <select className={inputClass} value={destId} onChange={(event) => setDestId(event.target.value)}>
-                    <option value="">Choose</option>
+                  <select className={inputClass} value={destId} onChange={(event) => { destTouched.current = true; clearQuoteError(); setJobs(null); setDestId(event.target.value); }}>
+                    {destId ? null : <option value="">Choose</option>}
                     {destinations.map((token) => (
                       <option key={token.assetId} value={token.assetId}>{token.symbol}</option>
                     ))}
                   </select>
                 </Field>
                 {rows.map((row, index) => (
-                  <div key={index} className="grid gap-2 rounded-xl border border-white/10 bg-[#1B1E23] p-3">
+                  <div key={`${index}-${rows.length}`} className="relative grid gap-2 rounded-xl border border-white/10 bg-[#1B1E23] p-3">
+                    {rows.length >= 2 ? (
+                      <button type="button" className="absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-md text-base leading-none text-secondary hover:bg-white/10 hover:text-fg" aria-label="Remove recipient" onClick={() => removeRecipient(index)}>
+                        ×
+                      </button>
+                    ) : null}
                     <Field label={`Recipient ${index + 1}`}>
                       <div className="flex gap-2">
                         <input id={`batch-recipient-${index}`} name={`recipient-${index}`} autoComplete="off" className={inputClass} value={row.address} onChange={(event) => update(index, { address: event.target.value })} placeholder="0x…" />
@@ -1130,7 +1160,7 @@ function PayoutScreen() {
                       <input id={`batch-amount-${index}`} name={`amount-${index}`} autoComplete="off" className={`${inputClass} discreet`} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} placeholder="0.00" />
                     </Field>
                     <Field label="Memo">
-                      <input id={`batch-memo-${index}`} name={`memo-${index}`} className={`${inputClass} discreet`} value={row.memo} onChange={(event) => update(index, { memo: event.target.value })} />
+                      <input id={`batch-memo-${index}`} name={`memo-${index}`} autoComplete="off" className={`${inputClass} discreet`} value={row.memo} onChange={(event) => update(index, { memo: event.target.value })} />
                     </Field>
                     {row.state ? <Notice>{row.state}</Notice> : null}
                   </div>
@@ -1190,7 +1220,7 @@ function PayoutScreen() {
                       setFromId(event.target.value);
                     }}
                   >
-                    <option value="">Choose</option>
+                    {fromReady ? null : <option value="">Choose</option>}
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
                         {row.symbol} · {formatDisplay(row.raw, row.decimals)}

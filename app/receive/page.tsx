@@ -8,6 +8,7 @@ import { LocalBackupPanel, useActivePocket } from "@/components/pocket-mode";
 import { PocketBalances } from "@/components/balances";
 import { usePocketBalances } from "@/components/balance-store";
 import { RequestAmount } from "@/components/request-amount";
+import { PocketAssetPicker, SourceNetworkPicker, orderedBscTokens } from "@/components/one-click-networks";
 import { QrFrame } from "@/components/qr-frame";
 import { TopUpCard } from "@/components/top-up";
 import { Card, Field, Notice, Primary, Segmented, Shell, inputClass } from "@/components/kit";
@@ -80,8 +81,7 @@ export default function ReceivePage() {
   const destTouched = useRef(false);
 
   const account = address?.toLowerCase();
-  const bsc = tokens.filter((token) => token.blockchain.toLowerCase() === "bsc");
-  const destinations = tokens.filter((token) => token.assetId !== assetId);
+  const bsc = orderedBscTokens(tokens);
   const bscListed = hasBscBadge(quote);
 
   useEffect(() => {
@@ -108,18 +108,27 @@ export default function ReceivePage() {
   }, [address, deposit]);
 
   useEffect(() => {
-    const list = tokens.filter((token) => token.blockchain.toLowerCase() === "bsc");
+    const list = orderedBscTokens(tokens);
     if (!list.length || assetTouched.current) return;
     const usdt = list.find((token) => token.symbol.toUpperCase() === "USDT") ?? list[0];
-    setAssetId((current) => current || usdt.assetId);
+    setAssetId((current) => (current && list.some((token) => token.assetId === current) ? current : usdt.assetId));
   }, [tokens]);
 
   useEffect(() => {
-    if (!tokens.length || !assetId || destTouched.current) return;
-    const pool = tokens.filter((token) => token.assetId !== assetId);
-    const usdt = pool.find((token) => token.symbol.toUpperCase() === "USDT") ?? pool[0];
-    if (!usdt) return;
-    setDestId((current) => (current && current !== assetId && tokens.some((token) => token.assetId === current) ? current : usdt.assetId));
+    if (!assetId || !tokens.length) return;
+    const list = orderedBscTokens(tokens);
+    const source = tokens.find((token) => token.assetId === assetId);
+    const matched = source ? list.find((token) => token.symbol.toUpperCase() === source.symbol.toUpperCase()) : null;
+    const fallback = list.find((token) => token.symbol.toUpperCase() === "USDT") ?? list[0];
+    const next = matched ?? fallback;
+    if (!next) return;
+    setDestId((current) => {
+      if (destTouched.current) {
+        const chosen = list.find((token) => token.assetId === current);
+        if (chosen) return current;
+      }
+      return next.assetId;
+    });
   }, [assetId, tokens]);
 
   useEffect(() => {
@@ -402,24 +411,28 @@ export default function ReceivePage() {
                     <p className="text-sm text-secondary">
                       A fresh one-time quote keeps repeated top-ups off the shared receive address. Refunds go back to this wallet if the deposit fails. The BSC transfer stays public.
                     </p>
+                    <SourceNetworkPicker />
                     <Field label="BSC token">
                       <select id="shield-asset" name="asset" className={inputClass} value={assetId} onChange={(event) => { assetTouched.current = true; setAssetId(event.target.value); }}>
-                        <option value="">Choose</option>
+                        {assetId ? null : <option value="">Choose</option>}
                         {bsc.map((token) => (
                           <option key={token.assetId} value={token.assetId}>{token.symbol}</option>
                         ))}
                       </select>
                     </Field>
-                    <Field label="Pocket asset to receive">
-                      <select id="shield-destination" name="destination" className={inputClass} value={destId} onChange={(event) => { destTouched.current = true; setDestId(event.target.value); }}>
-                        <option value="">Choose</option>
-                        {destinations.map((token) => (
-                          <option key={token.assetId} value={token.assetId}>{token.symbol} · {token.blockchain}</option>
-                        ))}
-                      </select>
-                    </Field>
+                    <div className="grid gap-1.5">
+                      <span className="text-sm text-secondary">Pocket asset to receive</span>
+                      <PocketAssetPicker
+                        tokens={tokens}
+                        value={destId}
+                        onChange={(id) => {
+                          destTouched.current = true;
+                          setDestId(id);
+                        }}
+                      />
+                    </div>
                     <Field label="Amount">
-                      <input id="receive-amount" name="amount" className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+                      <input id="receive-amount" name="amount" autoComplete="off" className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
                     </Field>
                     <Primary disabled={!address || busy} onClick={shield}>Shield into the pocket</Primary>
                     <Notice>If the bridge minimum is higher, the error is shown here instead of a failed silent send.</Notice>

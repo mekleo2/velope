@@ -52,6 +52,20 @@ export function formatPretty(value: string) {
   return cut ? `${whole}.${cut}` : whole;
 }
 
+const STABLE_SYMBOLS = new Set(["USDT", "USDC", "DAI", "FDUSD", "BUSD", "USDE", "TUSD"]);
+
+/** Floor a raw balance to a tidy human amount that never exceeds what is held. */
+export function maxSpendAmount(raw: string, decimals: number, symbol: string) {
+  const places = STABLE_SYMBOLS.has(symbol.toUpperCase()) ? 6 : 8;
+  const full = formatUnits(raw || "0", decimals);
+  if (!/^\d+(\.\d+)?$/.test(full)) return full;
+  const [whole, fraction = ""] = full.split(".");
+  const cut = fraction.slice(0, Math.min(places, decimals)).replace(/0+$/, "");
+  const shown = cut ? `${whole}.${cut}` : whole;
+  if (shown === "0" && BigInt(raw || "0") > 0n) return full;
+  return shown;
+}
+
 export function formatDisplay(raw: string, decimals: number) {
   return formatPretty(formatUnits(raw, decimals));
 }

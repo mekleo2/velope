@@ -64,6 +64,7 @@ export function RequestAmount({
         <input
           className="h-10 w-full rounded-lg border border-line bg-surface-2 px-3 text-sm discreet"
           inputMode="decimal"
+          autoComplete="off"
           placeholder="Amount, optional"
           aria-label="Requested amount"
           value={amount}
@@ -76,6 +77,7 @@ export function RequestAmount({
       <input
         className="h-10 w-full rounded-lg border border-line bg-surface-2 px-3 text-sm discreet"
         placeholder="Note / reference, optional"
+        autoComplete="off"
         aria-label="Payment note"
         value={note}
         onChange={(event) => setNote(event.target.value)}
