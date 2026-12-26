@@ -9,12 +9,22 @@ import { PocketBalances } from "@/components/balances";
 import { usePocketBalances } from "@/components/balance-store";
 import { Field, Notice, PercentInput, Primary, Segmented, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
-import { findSwapToken } from "@/lib/client/invoice";
+import { findSwapToken, swapTokens } from "@/lib/client/invoice";
 import { formatDisplay, formatPretty, formatUnits, amountsShortfall, parseTokens, parseUnits, pollStatus, preferredSpendAsset, quoteOf, quoteSpend, requestBalanceRefresh, signIntent, spendAtoms } from "@/lib/client/pocket";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
 import { saveActiveRecord } from "@/lib/client/localPocket";
 
 import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
+
+function defaultSwapTarget(fromAssetId: string, tokenList: TokenInfo[], rows: Array<{ assetId: string; symbol: string }>) {
+  const symbol = rows.find((row) => row.assetId === fromAssetId)?.symbol.toUpperCase() ?? "";
+  const preferred = symbol === "USDT" || symbol === "USDC" ? "BNB" : symbol === "BNB" ? "USDT" : "";
+  if (preferred) {
+    const match = findSwapToken(tokenList, preferred, ["bsc"]);
+    if (match && match.assetId !== fromAssetId) return match.assetId;
+  }
+  return swapTokens(tokenList, fromAssetId)[0]?.assetId ?? "";
+}
 
 export default function SwapPage() {
   const { address, signMessageAsync, mode: signerMode } = useActivePocket();
@@ -54,6 +64,15 @@ export default function SwapPage() {
       return preferredSpendAsset(balances) || current;
     });
   }, [balances]);
+
+  useEffect(() => {
+    if (!fromId || tokens.length === 0) return;
+    setToId((current) => {
+      const distinct = Boolean(current) && current !== fromId && tokens.some((token) => token.assetId === current);
+      if (distinct) return current;
+      return defaultSwapTarget(fromId, tokens, balances) || current;
+    });
+  }, [balances, fromId, tokens]);
 
   const sourceBalance = balances.find((row) => row.assetId === fromId);
   const totalPct = weights.reduce((sum, weight) => sum + weight, 0);
@@ -166,8 +185,9 @@ export default function SwapPage() {
       } else {
         setAmount("");
         fromTouched.current = false;
-        setFromId(preferredSpendAsset(balances));
-        setToId("");
+        const nextFrom = preferredSpendAsset(balances);
+        setFromId(nextFrom);
+        setToId(defaultSwapTarget(nextFrom, tokens, balances));
         setTranches([]);
         setTrancheIndex(0);
         setNote("Swap submitted inside the pocket. No BSC transaction was broadcast.");

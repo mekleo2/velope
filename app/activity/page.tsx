@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { isAddress } from "viem";
 import { useAccount } from "wagmi";
@@ -87,6 +87,8 @@ export default function ActivityPage() {
   const address = pocket.mode === "local" ? pocket.address : wallet.address;
   const [tab, setTab] = useState<"transactions" | "cash" | "contacts" | "vault">("transactions");
   const [rows, setRows] = useState<ActivityRecord[]>([]);
+  const rowCount = useRef(0);
+  rowCount.current = rows.length;
   const [links, setLinks] = useState<ActivityRecord[]>([]);
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [error, setError] = useState("");
@@ -203,7 +205,8 @@ export default function ActivityPage() {
 
   useEffect(() => {
     let active = true;
-    setHydrated(false);
+    const unlockedNow = pocket.mode !== "local" || pocket.local.unlocked;
+    if (unlockedNow && rowCount.current === 0) setHydrated(false);
     async function load() {
       try {
       if (pocket.mode === "local") {
@@ -246,7 +249,7 @@ export default function ActivityPage() {
       } catch (reason) {
         if (active) setError(messageFrom(reason));
       } finally {
-        if (active) setHydrated(true);
+        if (active && (pocket.mode !== "local" || pocket.local.unlocked)) setHydrated(true);
       }
     }
     if (!address && pocket.mode === "external") {
@@ -396,9 +399,9 @@ export default function ActivityPage() {
               <div className="mt-5 grid gap-3">
                 <p className="text-sm text-secondary">History, memos, and signed 1Click payloads stay in encrypted browser storage.</p>
                 {!address && pocket.mode === "external" ? <Notice>Connect the wallet that unlocked the pocket.</Notice> : null}
-                {!hydrated ? (
+                {!hydrated && rows.length === 0 ? (
                   <p className="text-sm text-secondary">Loading activity...</p>
-                ) : rows.length === 0 ? (
+                ) : hydrated && rows.length === 0 ? (
                   <p className="text-sm text-secondary">No local activity yet.</p>
                 ) : null}
                 <ul className="grid gap-2">

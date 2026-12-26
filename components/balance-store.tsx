@@ -11,8 +11,15 @@ import {
   spendableBalances,
   type PocketBalance,
 } from "@/lib/client/pocket";
+import type { QuoteEnvelope } from "@/lib/types";
 
 type CreditState = "idle" | "watching" | "credited";
+
+type SharedDeposit = {
+  account: string;
+  quote: QuoteEnvelope;
+  qr: string;
+};
 
 type BalanceStore = {
   balances: PocketBalance[];
@@ -22,7 +29,9 @@ type BalanceStore = {
   error: string;
   ready: boolean;
   creditState: CreditState;
+  deposit: SharedDeposit | null;
   refreshBalances: (quiet?: boolean) => Promise<PocketBalance[]>;
+  rememberDeposit: (account: string, quote: QuoteEnvelope, qr?: string) => void;
   watchBnbCredit: () => void;
   dismissCredit: () => void;
 };
@@ -49,6 +58,7 @@ export function BalanceProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
   const [creditState, setCreditState] = useState<CreditState>("idle");
+  const [deposit, setDeposit] = useState<SharedDeposit | null>(null);
   const balancesRef = useRef(balances);
   const inflight = useRef(false);
   const seen = useRef("");
@@ -103,6 +113,17 @@ export function BalanceProvider({ children }: { children: React.ReactNode }) {
     setCreditState("idle");
   }, []);
 
+  const rememberDeposit = useCallback((nextAccount: string, quote: QuoteEnvelope, qr = "") => {
+    const id = nextAccount.toLowerCase();
+    const active = (pocket.address ?? "").toLowerCase();
+    if (locked || !active || active !== id) return;
+    setDeposit((current) => {
+      const nextQr = qr || (current?.account === id ? current.qr : "");
+      if (current?.account === id && current.quote === quote && current.qr === nextQr) return current;
+      return { account: id, quote, qr: nextQr };
+    });
+  }, [locked, pocket.address]);
+
   const watchBnbCredit = useCallback(() => {
     window.clearInterval(watchTimer.current);
     const before = bnbRaw(balancesRef.current);
@@ -123,6 +144,15 @@ export function BalanceProvider({ children }: { children: React.ReactNode }) {
     tick();
     watchTimer.current = window.setInterval(tick, 8000);
   }, [refreshBalances]);
+
+  useEffect(() => {
+    if (!address || locked) {
+      setDeposit(null);
+      return;
+    }
+    const id = address.toLowerCase();
+    setDeposit((current) => (current?.account === id ? current : null));
+  }, [address, locked]);
 
   useEffect(() => {
     if (!address) return;
@@ -189,7 +219,9 @@ export function BalanceProvider({ children }: { children: React.ReactNode }) {
     error,
     ready,
     creditState,
+    deposit,
     refreshBalances,
+    rememberDeposit,
     watchBnbCredit,
     dismissCredit,
   };

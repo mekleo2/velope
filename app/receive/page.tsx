@@ -6,6 +6,7 @@ import { bsc as bscChain } from "wagmi/chains";
 import { CopyButton, RefreshButton, copyText } from "@/components/feedback";
 import { LocalBackupPanel, useActivePocket } from "@/components/pocket-mode";
 import { PocketBalances } from "@/components/balances";
+import { usePocketBalances } from "@/components/balance-store";
 import { RequestAmount } from "@/components/request-amount";
 import { QrFrame } from "@/components/qr-frame";
 import { TopUpCard } from "@/components/top-up";
@@ -59,20 +60,24 @@ export default function ReceivePage() {
   const { signMessageAsync } = pocket;
   const { sendTransactionAsync } = useSendTransaction();
   const { writeContractAsync } = useWriteContract();
+  const { deposit, rememberDeposit } = usePocketBalances();
+  const cachedDeposit = deposit && address && deposit.account === address.toLowerCase() ? deposit : null;
   const [unlocked, setUnlocked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
-  const [quote, setQuote] = useState<QuoteEnvelope | null>(null);
+  const [quote, setQuote] = useState<QuoteEnvelope | null>(cachedDeposit?.quote ?? null);
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [assetId, setAssetId] = useState("");
   const [destId, setDestId] = useState("");
   const [amount, setAmount] = useState("");
   const [tab, setTab] = useState<"receive" | "shield" | "topup">("receive");
   const [rail, setRail] = useState<"private" | "bsc" | "shield">("private");
-  const [qr, setQr] = useState("");
+  const [qr, setQr] = useState(cachedDeposit?.qr ?? "");
   const [requestEncode, setRequestEncode] = useState<string | null>(null);
   const autoLoaded = useRef(false);
+  const assetTouched = useRef(false);
+  const destTouched = useRef(false);
 
   const account = address?.toLowerCase();
   const bsc = tokens.filter((token) => token.blockchain.toLowerCase() === "bsc");
@@ -84,6 +89,38 @@ export default function ReceivePage() {
       .then((payload) => setTokens(parseTokens(payload)))
       .catch((reason) => setError(messageFrom(reason)));
   }, []);
+
+  useEffect(() => {
+    if (!address) {
+      setQuote(null);
+      setQr("");
+      autoLoaded.current = false;
+      return;
+    }
+    const id = address.toLowerCase();
+    if (deposit?.account === id) {
+      setQuote((current) => current ?? deposit.quote);
+      if (deposit.qr) setQr((current) => current || deposit.qr);
+      return;
+    }
+    setQuote(null);
+    setQr("");
+  }, [address, deposit]);
+
+  useEffect(() => {
+    const list = tokens.filter((token) => token.blockchain.toLowerCase() === "bsc");
+    if (!list.length || assetTouched.current) return;
+    const usdt = list.find((token) => token.symbol.toUpperCase() === "USDT") ?? list[0];
+    setAssetId((current) => current || usdt.assetId);
+  }, [tokens]);
+
+  useEffect(() => {
+    if (!tokens.length || !assetId || destTouched.current) return;
+    const pool = tokens.filter((token) => token.assetId !== assetId);
+    const usdt = pool.find((token) => token.symbol.toUpperCase() === "USDT") ?? pool[0];
+    if (!usdt) return;
+    setDestId((current) => (current && current !== assetId && tokens.some((token) => token.assetId === current) ? current : usdt.assetId));
+  }, [assetId, tokens]);
 
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("tab") === "topup") setTab("topup");
@@ -162,12 +199,12 @@ export default function ReceivePage() {
         message?: string;
       };
       if (!result.verified || !result.quote) {
-        setQuote(null);
         const message = result.message || "The receive quote was not verified, so no address is shown.";
         setError(message);
         throw new Error(message);
       }
       setQuote(result.quote);
+      rememberDeposit(account, result.quote);
       setNote(
         bscListed || hasBscBadge(result.quote)
           ? ""
@@ -267,13 +304,15 @@ export default function ReceivePage() {
     import("qrcode")
       .then((QR) => QR.toString(value, { type: "svg", margin: 1, width: 180 }))
       .then((svg) => {
-        if (active) setQr(svg);
+        if (!active) return;
+        setQr(svg);
+        if (!requestEncode && account && quote) rememberDeposit(account, quote, svg);
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [shared?.address, requestEncode]);
+  }, [shared?.address, requestEncode, account, quote, rememberDeposit]);
 
   const requestLabel = (() => {
     if (!requestEncode) return "";
@@ -364,7 +403,7 @@ export default function ReceivePage() {
                       A fresh one-time quote keeps repeated top-ups off the shared receive address. Refunds go back to this wallet if the deposit fails. The BSC transfer stays public.
                     </p>
                     <Field label="BSC token">
-                      <select id="shield-asset" name="asset" className={inputClass} value={assetId} onChange={(event) => setAssetId(event.target.value)}>
+                      <select id="shield-asset" name="asset" className={inputClass} value={assetId} onChange={(event) => { assetTouched.current = true; setAssetId(event.target.value); }}>
                         <option value="">Choose</option>
                         {bsc.map((token) => (
                           <option key={token.assetId} value={token.assetId}>{token.symbol}</option>
@@ -372,7 +411,7 @@ export default function ReceivePage() {
                       </select>
                     </Field>
                     <Field label="Pocket asset to receive">
-                      <select id="shield-destination" name="destination" className={inputClass} value={destId} onChange={(event) => setDestId(event.target.value)}>
+                      <select id="shield-destination" name="destination" className={inputClass} value={destId} onChange={(event) => { destTouched.current = true; setDestId(event.target.value); }}>
                         <option value="">Choose</option>
                         {destinations.map((token) => (
                           <option key={token.assetId} value={token.assetId}>{token.symbol} · {token.blockchain}</option>
@@ -419,7 +458,7 @@ export default function ReceivePage() {
               <div className="mt-5"><LocalBackupPanel /></div>
             ) : (
               <div className="mt-5 grid gap-4">
-                {sessionPending || loadingAddress || (busy && !shared) ? (
+                {!shared && (sessionPending || loadingAddress || busy) ? (
                   <div className="grid gap-2">
                     <p className="text-sm text-secondary">Loading deposit address...</p>
                     <div className="grid gap-2" aria-hidden="true">
@@ -490,7 +529,7 @@ export default function ReceivePage() {
               </div>
               {needsBackup ? (
                 <p className="text-sm text-secondary">Confirm your .vpvault backup above to reveal your receive QR.</p>
-              ) : error && !qr ? (
+              ) : error && !shared && !qr ? (
                 <div className="grid gap-3">
                   <Notice tone="danger">{error}</Notice>
                   <button type="button" className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]" onClick={retryReceive}>
@@ -499,6 +538,10 @@ export default function ReceivePage() {
                 </div>
               ) : qr ? (
                 <QrFrame svg={qr} />
+              ) : shared ? (
+                <div className="grid justify-items-center">
+                  <div className="h-[220px] w-[220px] animate-pulse rounded-xl bg-hover" />
+                </div>
               ) : (
                 <div className="grid justify-items-center gap-3">
                   <div className="h-[220px] w-[220px] animate-pulse rounded-xl bg-hover" />
