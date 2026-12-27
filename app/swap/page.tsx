@@ -9,21 +9,49 @@ import { PocketBalances } from "@/components/balances";
 import { usePocketBalances } from "@/components/balance-store";
 import { Field, Notice, PercentInput, Primary, Segmented, Shell, inputClass } from "@/components/kit";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
-import { findSwapToken, swapTokens } from "@/lib/client/invoice";
 import { formatDisplay, formatPretty, amountsShortfall, maxSpendAmount, parseTokens, parseUnits, pollStatus, preferredSpendAsset, quoteOf, quoteSpend, requestBalanceRefresh, signIntent, spendAtoms } from "@/lib/client/pocket";
 import { defaultWeights, splitAmounts, tranchePreviews } from "@/lib/client/split";
 import { saveActiveRecord } from "@/lib/client/localPocket";
 
 import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
 
+function isBscChain(blockchain: string) {
+  const chain = blockchain.toLowerCase();
+  return chain === "bsc" || chain === "bnb";
+}
+
 function defaultSwapTarget(fromAssetId: string, tokenList: TokenInfo[], rows: Array<{ assetId: string; symbol: string }>) {
   const symbol = rows.find((row) => row.assetId === fromAssetId)?.symbol.toUpperCase() ?? "";
   const preferred = symbol === "USDT" || symbol === "USDC" ? "BNB" : symbol === "BNB" ? "USDT" : "";
+  const bsc = tokenList.filter((token) => token.assetId !== fromAssetId && isBscChain(token.blockchain) && !/deprecated/i.test(`${token.assetId} ${token.symbol}`));
   if (preferred) {
-    const match = findSwapToken(tokenList, preferred, ["bsc"]);
-    if (match && match.assetId !== fromAssetId) return match.assetId;
+    const match = bsc.find((token) => token.symbol.toUpperCase() === preferred);
+    if (match) return match.assetId;
   }
-  return swapTokens(tokenList, fromAssetId)[0]?.assetId ?? "";
+  return bsc.find((token) => token.symbol.toUpperCase() === "USDT")?.assetId ?? bsc[0]?.assetId ?? "";
+}
+
+function positiveBalance(raw: string) {
+  try {
+    return BigInt(raw) > 0n;
+  } catch {
+    return false;
+  }
+}
+
+function heldQuick(rows: Array<{ assetId: string; symbol: string; raw: string; blockchain: string }>, symbol: string) {
+  const key = symbol.toUpperCase();
+  const matches = rows.filter((row) => {
+    if (!positiveBalance(row.raw)) return false;
+    const name = row.symbol.toUpperCase().trim();
+    const head = name.split(/[^A-Z0-9]/)[0] ?? "";
+    return name === key || head === key;
+  });
+  return matches.find((row) => isBscChain(row.blockchain)) ?? matches[0];
+}
+
+function bscQuick(tokenList: TokenInfo[], symbol: string, exclude: string) {
+  return tokenList.find((token) => token.assetId !== exclude && token.symbol.toUpperCase() === symbol && isBscChain(token.blockchain) && !/deprecated/i.test(token.symbol)) ?? null;
 }
 
 export default function SwapPage() {
@@ -68,23 +96,18 @@ export default function SwapPage() {
   useEffect(() => {
     if (!fromId || tokens.length === 0) return;
     setToId((current) => {
-      const distinct = Boolean(current) && current !== fromId && tokens.some((token) => token.assetId === current);
-      if (distinct) return current;
-      return defaultSwapTarget(fromId, tokens, balances) || current;
+      const chosen = tokens.find((token) => token.assetId === current);
+      if (chosen && isBscChain(chosen.blockchain) && current !== fromId) return current;
+      return defaultSwapTarget(fromId, tokens, balances);
     });
   }, [balances, fromId, tokens]);
 
   const sourceBalance = balances.find((row) => row.assetId === fromId);
   const totalPct = weights.reduce((sum, weight) => sum + weight, 0);
   const previews = sourceBalance ? tranchePreviews(amount, weights, sourceBalance.decimals) : weights.map(() => "");
-  const quick = [
-    ["BNB", ["bsc"]],
-    ["USDT", ["bsc"]],
-    ["USDC", ["bsc"]],
-    ["ETH", ["eth", "ethereum"]],
-    ["SOL", ["sol", "solana"]],
-    ["BTC", ["btc", "bitcoin"]],
-  ] as const;
+  const quick = ["BNB", "USDT", "USDC"] as const;
+  const soon = ["ETH", "SOL", "BTC"] as const;
+  const soonPill = "inline-flex h-8 cursor-not-allowed items-center gap-1 rounded-lg border border-white/10 px-2.5 text-xs text-muted opacity-60";
 
   function prepareTranches() {
     try {
@@ -221,14 +244,20 @@ export default function SwapPage() {
                   {balancesReady && balances.length === 0 ? <p className="text-xs text-muted">(0 balance)</p> : null}
                 </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  {quick.map(([label]) => {
-                    const held = balances.find((row) => row.symbol.toUpperCase() === label);
+                  {quick.map((label) => {
+                    const held = heldQuick(balances, label);
                     return (
-                      <button key={label} type="button" disabled={!held} className={`h-8 rounded-lg border px-2.5 text-xs disabled:opacity-40 ${fromId && held?.assetId === fromId ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`} onClick={() => { if (!held) return; fromTouched.current = true; setFromId(held.assetId); }}>
+                      <button key={label} type="button" disabled={!held} className={`h-8 rounded-lg border px-2.5 text-xs disabled:cursor-not-allowed disabled:opacity-40 ${fromId && held?.assetId === fromId ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`} onClick={() => { if (!held) return; fromTouched.current = true; setFromId(held.assetId); }}>
                         {label}
                       </button>
                     );
                   })}
+                  {soon.map((label) => (
+                    <button key={label} type="button" disabled title="Soon" className={soonPill}>
+                      {label}
+                      <span className="rounded bg-white/10 px-1 text-[10px] uppercase tracking-wide">Soon</span>
+                    </button>
+                  ))}
                 </div>
                 <select id="swap-from" name="from" className={`${inputClass} mt-3`} value={fromId} onChange={(event) => { fromTouched.current = true; setFromId(event.target.value); }}>
                   <option value="">Choose</option>
@@ -242,18 +271,23 @@ export default function SwapPage() {
               <div className="rounded-xl bg-[#1B1E23] p-4">
                 <p className="text-xs text-secondary">To</p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  {quick.map(([label, chains]) => {
-                    const token = findSwapToken(tokens, label, [...chains]);
-                    const id = token && token.assetId !== fromId ? token.assetId : undefined;
+                  {quick.map((label) => {
+                    const token = bscQuick(tokens, label, fromId);
                     return (
-                      <button key={label} type="button" disabled={!id} className={`h-8 rounded-lg border px-2.5 text-xs disabled:opacity-40 ${id && toId === id ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`} onClick={() => id && setToId(id)}>
+                      <button key={label} type="button" disabled={!token} className={`h-8 rounded-lg border px-2.5 text-xs disabled:cursor-not-allowed disabled:opacity-40 ${token && toId === token.assetId ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"}`} onClick={() => token && setToId(token.assetId)}>
                         {label}
                       </button>
                     );
                   })}
+                  {soon.map((label) => (
+                    <button key={label} type="button" disabled title="Soon" className={soonPill}>
+                      {label}
+                      <span className="rounded bg-white/10 px-1 text-[10px] uppercase tracking-wide">Soon</span>
+                    </button>
+                  ))}
                 </div>
                 <div className="mt-3">
-                  <TokenCombobox variant="destination" tokens={tokens} value={toId} exclude={fromId} onChange={setToId} showPills={false} />
+                  <TokenCombobox variant="destination" tokens={tokens} value={toId} exclude={fromId} onChange={setToId} showPills={false} spanCard />
                 </div>
               </div>
               <Field label="Amount">

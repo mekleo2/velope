@@ -291,9 +291,19 @@ export default function ActivityPage() {
     };
   }
 
-  function settled(record: ActivityRecord) {
+  function activityProof(record: ActivityRecord) {
     const value = (record.status ?? "").toUpperCase();
-    return Boolean(record.txHash) || value === "SUCCESS" || value === "CONFIRMED" || value === "SETTLED";
+    const failed = value === "FAILED" || value === "REFUNDED" || value === "FAILURE";
+    const cancelled = value === "CANCELLED" || value === "CANCELED";
+    const none = { proof: false, copy: false, receipt: false };
+    if (failed || cancelled) return none;
+    const signedQuote = Boolean(record.signedQuote);
+    const receiptData = signedQuote || record.statusPayload != null;
+    if (record.kind === "swap") return { proof: false, copy: false, receipt: signedQuote };
+    const cashSettled = record.kind === "cash" && (value === "CLAIMED" || cashPhase(record.status, false) === "claimed");
+    const payoutSettled = record.kind === "payout" && (value === "SUCCESS" || value === "CONFIRMED" || value === "SETTLED");
+    if ((cashSettled || payoutSettled) && receiptData) return { proof: Boolean(record.txHash), copy: true, receipt: true };
+    return none;
   }
 
   function csvCell(value: string) {
@@ -403,6 +413,26 @@ export default function ActivityPage() {
   const showBackup = pocket.mode === "local" && pocket.local.unlocked;
   const secondary = "h-8 rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-xs hover:bg-[#22262C]";
 
+  function ProofButtons({ record }: { record: ActivityRecord }) {
+    const actions = activityProof(record);
+    if (!actions.proof && !actions.copy && !actions.receipt) return null;
+    return (
+      <div className="mt-3 flex flex-wrap gap-2">
+        {actions.proof ? (
+          <button type="button" className={secondary} onClick={() => { setProofRecord(record); setProofHash(record.txHash ?? ""); }}>Proof card</button>
+        ) : null}
+        {actions.copy ? (
+          <button type="button" className={secondary} onClick={() => void copyProof(record).catch((reason) => setError(messageFrom(reason)))}>
+            {proofCopied === record.id ? "Copied ✓" : "Copy proof link"}
+          </button>
+        ) : null}
+        {actions.receipt ? (
+          <button type="button" className={secondary} onClick={() => exportReceipt(record)}>Receipt</button>
+        ) : null}
+      </div>
+    );
+  }
+
   function linkPhase(record: ActivityRecord): CashPhase {
     const key = record.counterparty?.toLowerCase();
     if (key && phases[key]) return phases[key];
@@ -417,7 +447,7 @@ export default function ActivityPage() {
         for (const row of rows) {
           if (row.kind !== "cash") continue;
           const existing = byId.get(row.id);
-          byId.set(row.id, existing ? { ...row, ...existing, privateKey: existing.privateKey || row.privateKey } : row);
+          byId.set(row.id, existing ? { ...row, ...existing, privateKey: existing.privateKey || row.privateKey, signedQuote: existing.signedQuote ?? row.signedQuote, statusPayload: existing.statusPayload ?? row.statusPayload, txHash: existing.txHash || row.txHash } : row);
         }
         return [...byId.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
       })();
@@ -476,30 +506,7 @@ export default function ActivityPage() {
                           </div>
                         </div>
                         {row.txHash ? <div className="mt-2"><HashCopy value={row.txHash} /></div> : null}
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          {row.txHash ? (
-                            <button type="button" className={secondary} onClick={() => { setProofRecord(row); setProofHash(row.txHash ?? ""); }}>Proof card</button>
-                          ) : null}
-                          {settled(row) ? (
-                            <button type="button" className={secondary} onClick={() => void copyProof(row).catch((reason) => setError(messageFrom(reason)))}>
-                              {proofCopied === row.id ? "Copied ✓" : "Copy proof link"}
-                            </button>
-                          ) : null}
-                          {row.kind === "payout" ? (
-                            row.signedQuote || row.statusPayload != null ? (
-                              <button type="button" className={secondary} onClick={() => exportReceipt(row)}>Receipt</button>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled
-                                title="Full receipt stays on originating device or .vpvault"
-                                className="h-8 cursor-not-allowed rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-xs text-muted opacity-60"
-                              >
-                                Receipt
-                              </button>
-                            )
-                          ) : null}
-                        </div>
+                        <ProofButtons record={row} />
                         {row.txHash ? (
                           <a className="mt-2 inline-block text-xs text-accent" href={`https://bscscan.com/tx/${row.txHash}`} target="_blank" rel="noreferrer">
                             View on BscScan
@@ -581,6 +588,7 @@ export default function ActivityPage() {
                                   ? "Cancelled. The BNB was reclaimed to your pocket."
                                   : "This link was already swept."}
                             </p>
+                            {phase === "claimed" ? <ProofButtons record={record} /> : null}
                             {record.txHash ? (
                               <a className="mt-2 inline-block text-xs text-accent" href={`https://bscscan.com/tx/${record.txHash}`} target="_blank" rel="noreferrer">
                                 View on BscScan
@@ -883,7 +891,7 @@ export default function ActivityPage() {
           </section>
         </aside>
       </div>
-      {proofHash ? <ProofCard userAddress={address} initialHash={proofHash} receipt={proofRecord ? receiptOf(proofRecord) : null} auto onClose={() => { setProofHash(""); setProofRecord(null); }} /> : null}
+      {proofHash ? <ProofCard userAddress={address} initialHash={proofHash} receipt={proofRecord && activityProof(proofRecord).copy ? receiptOf(proofRecord) : null} copyProof={proofRecord ? activityProof(proofRecord).copy : false} auto onClose={() => { setProofHash(""); setProofRecord(null); }} /> : null}
       {syncOpen ? <SyncQrModal onClose={() => setSyncOpen(false)} /> : null}
       {scanOpen ? <QrScannerModal mode="sync" onClose={() => setScanOpen(false)} /> : null}
       {handoffOpen ? <HandoffModal onClose={() => setHandoffOpen(false)} /> : null}

@@ -84,12 +84,14 @@ export function ProofCard({
   initialHash = "",
   auto = false,
   receipt,
+  copyProof = true,
   onClose,
 }: {
   userAddress?: string;
   initialHash?: string;
   auto?: boolean;
   receipt?: object | null;
+  copyProof?: boolean;
   onClose?: () => void;
 }) {
   const [mode, setMode] = useState<"single" | "compare">("single");
@@ -158,7 +160,7 @@ export function ProofCard({
       <Primary disabled={loading || !pocketHash.trim() || (mode === "compare" && !directHash.trim())} onClick={() => run()}>
         {loading ? "Checking BSC RPC..." : "Look up"}
       </Primary>
-      {receipt ? (
+      {copyProof && receipt ? (
         <button
           type="button"
           className="h-10 w-fit rounded-lg border border-white/10 px-3 text-sm hover:bg-[#22262C]"
