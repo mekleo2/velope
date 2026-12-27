@@ -5,8 +5,10 @@ import { TokenCombobox } from "@/components/token-combobox";
 import { Field, Notice, Primary, inputClass } from "@/components/kit";
 import { useActivePocket } from "@/components/pocket-mode";
 import { ApiError, apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
+import { saveActiveRecord, listLocalActivity } from "@/lib/client/localPocket";
 import { bscToken as listedBscToken } from "@/lib/client/invoice";
 import {
+  ACTIVITY_REFRESH,
   formatDisplay,
   formatPretty,
   formatUnits,
@@ -90,6 +92,38 @@ function ordersFrom(payload: unknown) {
   return rows.map(readOrder).filter((order): order is OrderView => Boolean(order));
 }
 
+const rememberedLimits = new Set<string>();
+
+async function rememberLimitFills(mode: "local" | "external", account: string, tokenList: TokenInfo[], orders: OrderView[]) {
+  const known = mode === "local" ? new Set(listLocalActivity().map((row) => row.id)) : rememberedLimits;
+  let wrote = false;
+  for (const order of orders) {
+    if (order.fillStatus.toUpperCase() !== "FILLED") continue;
+    const id = `limit-${order.id}`;
+    if (known.has(id) || rememberedLimits.has(id)) continue;
+    const base = tokenList.find((token) => token.assetId === order.baseAsset);
+    const quote = tokenList.find((token) => token.assetId === order.quoteAsset);
+    const selling = order.side !== "BUY";
+    const from = selling ? base : quote;
+    const to = selling ? quote : base;
+    const raw = selling ? order.quantity : order.filled;
+    const amount = from && /^\d+$/.test(raw) ? formatPretty(formatUnits(raw, from.decimals)) : raw || order.quantity;
+    await saveActiveRecord(mode, account.toLowerCase(), {
+      id,
+      kind: "swap",
+      createdAt: new Date().toISOString(),
+      memo: `Limit order ${order.id} @ ${order.price}`,
+      amount,
+      symbol: `${from?.symbol ?? "From"} to ${to?.symbol ?? "To"}`,
+      assetId: from?.assetId ?? order.baseAsset,
+      status: "SETTLED",
+    });
+    rememberedLimits.add(id);
+    wrote = true;
+  }
+  if (wrote) window.dispatchEvent(new Event(ACTIVITY_REFRESH));
+}
+
 function quoteNotional(quantity: string, price: string, decimals: number) {
   const q = quantity.trim().replace(/^\./, "0.");
   const p = price.trim().replace(/^\./, "0.");
@@ -132,7 +166,7 @@ function pillFor(status: string, payoutFinal: boolean) {
 export const LIMIT_ORDERS_ENABLED = process.env.NEXT_PUBLIC_ENABLE_LIMIT_ORDERS === "true";
 
 export function LimitOrderProvider({ children }: { children: React.ReactNode }) {
-  const { address, signMessageAsync } = useActivePocket();
+  const { address, signMessageAsync, mode } = useActivePocket();
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [balances, setBalances] = useState<PocketBalance[]>([]);
   const [baseId, setBaseIdState] = useState("");
@@ -196,10 +230,12 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
         apiGet("/api/balances", session),
       ]);
       const nextTokens = parseTokens(tokenPayload);
+      const nextOrders = ordersFrom(listed);
       setTokens(nextTokens);
       setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
-      setOrders(ordersFrom(listed));
+      setOrders(nextOrders);
       setRestricted("");
+      if (address) await rememberLimitFills(mode, address, nextTokens, nextOrders);
     } catch (reason) {
       if (reason instanceof ApiError && (reason.status === 401 || reason.status === 403 || reason.status === 404)) {
         setRestricted("Limit orders are not enabled for this API key yet. Market swap is unchanged.");

@@ -6,6 +6,7 @@ import { copyText } from "@/components/feedback";
 import { apiPost, messageFrom } from "@/lib/client/api";
 import { encodeProofLink } from "@/lib/client/proofLink";
 import { formatPretty, formatUnits } from "@/lib/client/pocket";
+import type { ActivityRecord } from "@/lib/types";
 
 import { knownToken } from "@/lib/knownTokens";
 
@@ -79,12 +80,87 @@ function ProofColumn({ proof, title }: { proof: ChainProof; title: string }) {
   );
 }
 
+function readableAmount(value?: string) {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed || /^\d{10,}$/.test(trimmed)) return "";
+  return trimmed;
+}
+
+function pairOf(record: ActivityRecord) {
+  const parts = record.symbol.split(/\s+to\s+/i);
+  if (parts.length === 2) return { from: parts[0].trim(), to: parts[1].trim() };
+  return { from: record.symbol, to: "" };
+}
+
+function limitFill(memo: string) {
+  const price = memo.match(/@\s*([0-9]*\.?[0-9]+)/)?.[1] ?? "";
+  const orderId = memo.match(/limit order\s+(\S+)/i)?.[1] ?? "";
+  return { price, orderId: orderId.replace(/@$/, "") };
+}
+
+function PrivateSettlement({ record, onClose }: { record: ActivityRecord; onClose?: () => void }) {
+  const pair = pairOf(record);
+  const quote = record.signedQuote?.quote;
+  const fromAmount = readableAmount(quote?.amountInFormatted) || readableAmount(record.amount);
+  const toAmount = readableAmount(quote?.amountOutFormatted) || readableAmount(quote?.minAmountOut);
+  const fromNumber = Number(fromAmount);
+  const toNumber = Number(toAmount);
+  const rate = fromAmount && toAmount && fromNumber > 0 && Number.isFinite(toNumber) ? (toNumber / fromNumber).toLocaleString("en-US", { maximumSignificantDigits: 6 }) : "";
+  const limit = limitFill(record.memo);
+  const correlation = record.signedQuote?.correlationId || limit.orderId;
+  return (
+    <>
+      <div className="flex items-start justify-between gap-3">
+        <span className="tag text-ok">Settled privately in Velope</span>
+        {onClose ? (
+          <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={onClose}>Close</button>
+        ) : null}
+      </div>
+      <p className="text-sm">
+        <span className="text-secondary">From → To · </span>
+        <span className="font-medium">{pair.from}{pair.to ? ` → ${pair.to}` : ""}</span>
+      </p>
+      <p className="discreet font-mono text-sm tabular-nums">
+        {fromAmount ? `${fromAmount} ${pair.from}` : record.amount}
+        {toAmount ? ` → ${toAmount} ${pair.to}` : ""}
+      </p>
+      {limit.price ? <p className="text-sm text-secondary">Limit fill price {limit.price}</p> : rate ? <p className="text-sm text-secondary">Effective rate 1 {pair.from} ≈ {rate} {pair.to}</p> : null}
+      <p className="text-sm text-secondary">{new Date(record.createdAt).toLocaleString()}</p>
+      <p className="text-sm">Status <span className="text-ok">Settled</span></p>
+      {correlation ? <p className="break-all font-mono text-xs text-muted">Ref {correlation}</p> : null}
+    </>
+  );
+}
+
+function DepositSettlement({ record, onClose }: { record: ActivityRecord; onClose?: () => void }) {
+  return (
+    <>
+      <div className="flex items-start justify-between gap-3">
+        <span className="tag text-ok">Public BSC deposit → Private pocket</span>
+        {onClose ? (
+          <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={onClose}>Close</button>
+        ) : null}
+      </div>
+      <p className="discreet font-mono text-sm tabular-nums">{record.amount} {record.symbol}</p>
+      <p className="text-sm text-secondary">{new Date(record.createdAt).toLocaleString()}</p>
+      {record.txHash ? <p className="break-all font-mono text-xs">{record.txHash}</p> : null}
+      {record.txHash ? (
+        <a className="text-sm text-accent" href={`https://bscscan.com/tx/${record.txHash}`} target="_blank" rel="noreferrer">
+          View on BscScan
+        </a>
+      ) : null}
+    </>
+  );
+}
+
 export function ProofCard({
   userAddress,
   initialHash = "",
   auto = false,
   receipt,
   copyProof = true,
+  variant = "payout",
+  record = null,
   onClose,
 }: {
   userAddress?: string;
@@ -92,6 +168,8 @@ export function ProofCard({
   auto?: boolean;
   receipt?: object | null;
   copyProof?: boolean;
+  variant?: "payout" | "private" | "deposit";
+  record?: ActivityRecord | null;
   onClose?: () => void;
 }) {
   const [mode, setMode] = useState<"single" | "compare">("single");
@@ -177,6 +255,11 @@ export function ProofCard({
           {copied ? "Copied ✓" : "Copy proof link"}
         </button>
       ) : null}
+      {pocketHash.trim().startsWith("0x") ? (
+        <a className="text-sm text-accent" href={`https://bscscan.com/tx/${pocketHash.trim()}`} target="_blank" rel="noreferrer">
+          View on BscScan
+        </a>
+      ) : null}
       {loading ? <Notice>Checking BSC RPC...</Notice> : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {pocket ? (
@@ -188,6 +271,30 @@ export function ProofCard({
       {pocket ? <p className="text-sm text-muted">{pocket.note}</p> : null}
     </>
   );
+
+  if (onClose && variant === "private" && record) {
+    return (
+      <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/70 p-4 sm:items-center" onClick={onClose}>
+        <div className="max-h-[90vh] w-full max-w-lg overflow-auto" onClick={(event) => event.stopPropagation()}>
+          <Card title="Settled privately in Velope">
+            <PrivateSettlement record={record} onClose={onClose} />
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  if (onClose && variant === "deposit" && record) {
+    return (
+      <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/70 p-4 sm:items-center" onClick={onClose}>
+        <div className="max-h-[90vh] w-full max-w-lg overflow-auto" onClick={(event) => event.stopPropagation()}>
+          <Card title="Public BSC deposit → Private pocket">
+            <DepositSettlement record={record} onClose={onClose} />
+          </Card>
+        </div>
+      </div>
+    );
+  }
 
   if (onClose) {
     return (

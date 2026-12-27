@@ -291,19 +291,33 @@ export default function ActivityPage() {
     };
   }
 
-  function activityProof(record: ActivityRecord) {
+  function activityProof(record: ActivityRecord, phase?: CashPhase) {
     const value = (record.status ?? "").toUpperCase();
-    const failed = value === "FAILED" || value === "REFUNDED" || value === "FAILURE";
-    const cancelled = value === "CANCELLED" || value === "CANCELED";
-    const none = { proof: false, copy: false, receipt: false };
-    if (failed || cancelled) return none;
-    const signedQuote = Boolean(record.signedQuote);
-    const receiptData = signedQuote || record.statusPayload != null;
-    if (record.kind === "swap") return { proof: false, copy: false, receipt: signedQuote };
-    const cashSettled = record.kind === "cash" && (value === "CLAIMED" || cashPhase(record.status, false) === "claimed");
-    const payoutSettled = record.kind === "payout" && (value === "SUCCESS" || value === "CONFIRMED" || value === "SETTLED");
-    if ((cashSettled || payoutSettled) && receiptData) return { proof: Boolean(record.txHash), copy: true, receipt: true };
-    return none;
+    const failed = value === "FAILED" || value === "REFUNDED" || value === "FAILURE" || phase === "failed";
+    const cancelled = value === "CANCELLED" || value === "CANCELED" || phase === "cancelled";
+    const limit = /limit order/i.test(record.memo);
+    const privateFill = record.kind === "swap" || limit;
+    const receiptData = Boolean(record.signedQuote);
+    const settled = value === "SUCCESS" || value === "CONFIRMED" || value === "SETTLED" || value === "FILLED" || value === "CLAIMED";
+    const claimed = record.kind === "cash" && (value === "CLAIMED" || phase === "claimed" || cashPhase(record.status, false) === "claimed");
+    if (privateFill) {
+      return { proof: !failed && !cancelled && settled, copy: false, receipt: false, scan: false, variant: "private" as const };
+    }
+    if (record.kind === "topup" || record.kind === "shield") {
+      const done = !failed && !cancelled && (settled || Boolean(record.txHash));
+      return { proof: done, copy: false, receipt: false, scan: Boolean(record.txHash), variant: "deposit" as const };
+    }
+    if (failed || cancelled) {
+      return { proof: false, copy: false, receipt: false, scan: Boolean(record.txHash), variant: "payout" as const };
+    }
+    if (record.kind === "cash") {
+      if (!claimed) return { proof: false, copy: false, receipt: false, scan: Boolean(record.txHash), variant: "payout" as const };
+      return { proof: true, copy: receiptData, receipt: receiptData, scan: Boolean(record.txHash), variant: "payout" as const };
+    }
+    if (record.kind === "payout" && settled) {
+      return { proof: true, copy: receiptData, receipt: receiptData, scan: Boolean(record.txHash), variant: "payout" as const };
+    }
+    return { proof: false, copy: false, receipt: false, scan: Boolean(record.txHash), variant: "payout" as const };
   }
 
   function csvCell(value: string) {
@@ -413,8 +427,8 @@ export default function ActivityPage() {
   const showBackup = pocket.mode === "local" && pocket.local.unlocked;
   const secondary = "h-8 rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-xs hover:bg-[#22262C]";
 
-  function ProofButtons({ record }: { record: ActivityRecord }) {
-    const actions = activityProof(record);
+  function ProofButtons({ record, phase }: { record: ActivityRecord; phase?: CashPhase }) {
+    const actions = activityProof(record, phase);
     if (!actions.proof && !actions.copy && !actions.receipt) return null;
     return (
       <div className="mt-3 flex flex-wrap gap-2">
@@ -493,6 +507,7 @@ export default function ActivityPage() {
                 <ul className="grid gap-2">
                   {rows.map((row) => {
                     const tone = statusTone(row.status);
+                    const actions = activityProof(row);
                     return (
                       <li key={row.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3 text-sm">
                         <div className="flex items-start justify-between gap-3">
@@ -505,9 +520,9 @@ export default function ActivityPage() {
                             <span className="font-mono text-[11px] tabular-nums text-muted">{new Date(row.createdAt).toLocaleString()}</span>
                           </div>
                         </div>
-                        {row.txHash ? <div className="mt-2"><HashCopy value={row.txHash} /></div> : null}
+                        {actions.scan && row.txHash ? <div className="mt-2"><HashCopy value={row.txHash} /></div> : null}
                         <ProofButtons record={row} />
-                        {row.txHash ? (
+                        {actions.scan && row.txHash ? (
                           <a className="mt-2 inline-block text-xs text-accent" href={`https://bscscan.com/tx/${row.txHash}`} target="_blank" rel="noreferrer">
                             View on BscScan
                           </a>
@@ -588,8 +603,8 @@ export default function ActivityPage() {
                                   ? "Cancelled. The BNB was reclaimed to your pocket."
                                   : "This link was already swept."}
                             </p>
-                            {phase === "claimed" ? <ProofButtons record={record} /> : null}
-                            {record.txHash ? (
+                            {phase === "claimed" ? <ProofButtons record={record} phase={phase} /> : null}
+                            {activityProof(record, phase).scan && record.txHash ? (
                               <a className="mt-2 inline-block text-xs text-accent" href={`https://bscscan.com/tx/${record.txHash}`} target="_blank" rel="noreferrer">
                                 View on BscScan
                               </a>
@@ -891,7 +906,18 @@ export default function ActivityPage() {
           </section>
         </aside>
       </div>
-      {proofHash ? <ProofCard userAddress={address} initialHash={proofHash} receipt={proofRecord && activityProof(proofRecord).copy ? receiptOf(proofRecord) : null} copyProof={proofRecord ? activityProof(proofRecord).copy : false} auto onClose={() => { setProofHash(""); setProofRecord(null); }} /> : null}
+      {proofRecord ? (
+        <ProofCard
+          userAddress={address}
+          initialHash={proofRecord.txHash ?? ""}
+          auto={activityProof(proofRecord).variant === "payout" && Boolean(proofRecord.txHash)}
+          receipt={activityProof(proofRecord).copy ? receiptOf(proofRecord) : null}
+          copyProof={activityProof(proofRecord).copy}
+          variant={activityProof(proofRecord).variant}
+          record={proofRecord}
+          onClose={() => { setProofHash(""); setProofRecord(null); }}
+        />
+      ) : null}
       {syncOpen ? <SyncQrModal onClose={() => setSyncOpen(false)} /> : null}
       {scanOpen ? <QrScannerModal mode="sync" onClose={() => setScanOpen(false)} /> : null}
       {handoffOpen ? <HandoffModal onClose={() => setHandoffOpen(false)} /> : null}
