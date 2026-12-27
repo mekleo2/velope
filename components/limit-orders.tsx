@@ -281,6 +281,8 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
   const [anchor, setAnchor] = useState<"total" | "quantity">("quantity");
   const [days, setDaysState] = useState("7");
   const [orders, setOrders] = useState<OrderView[]>([]);
+  const [ordersReady, setOrdersReady] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [restricted, setRestricted] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -306,19 +308,33 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     setQuantityState("");
     setTotalState("");
   }
+  function spotFor(nextBaseId: string, nextQuoteId: string) {
+    const nextBase = tokens.find((token) => token.assetId === nextBaseId);
+    const nextQuote = tokens.find((token) => token.assetId === nextQuoteId);
+    return formatRatio(pairSpot(nextBase, nextQuote) ?? 0);
+  }
+  function resetTargetPrice(nextBaseId: string, nextQuoteId: string) {
+    priceTouched.current = false;
+    autoPair.current = "";
+    setPriceState(spotFor(nextBaseId, nextQuoteId));
+  }
   function setBaseId(value: string) {
     touchedPair.current = true;
     clearDraft();
     clearAmounts();
+    const nextQuote = value && value === quoteId ? baseId : quoteId;
     if (value && value === quoteId) setQuoteIdState(baseId);
     setBaseIdState(value);
+    resetTargetPrice(value, nextQuote);
   }
   function setQuoteId(value: string) {
     touchedPair.current = true;
     clearDraft();
     clearAmounts();
+    const nextBase = value && value === baseId ? quoteId : baseId;
     if (value && value === baseId) setBaseIdState(quoteId);
     setQuoteIdState(value);
+    resetTargetPrice(nextBase, value);
   }
   function applyPrice(nextPrice: string, nextAnchor: "total" | "quantity", nextTotal: string, nextQuantity: string) {
     const baseDecimals = base?.decimals ?? 18;
@@ -405,6 +421,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     if (!address) return;
     const session = await ensureSession(address.toLowerCase());
     if (!session) return;
+    setRefreshing(true);
     try {
       const [listed, tokenPayload, balancePayload] = await Promise.all([
         apiGet("/api/orders", session),
@@ -416,6 +433,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
       setTokens(nextTokens);
       setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
       setOrders(nextOrders);
+      setOrdersReady(true);
       if (!seededFinal.current) {
         nextOrders.filter((order) => order.payoutFinal).forEach((order) => seenFinal.current.add(order.id));
         seededFinal.current = true;
@@ -429,6 +447,8 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
       if (reason instanceof ApiError && (reason.status === 401 || reason.status === 403 || reason.status === 404)) {
         setRestricted("Limit orders are not enabled for this API key yet. Market swap is unchanged.");
       }
+    } finally {
+      setRefreshing(false);
     }
   }
 
@@ -450,15 +470,25 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
 
   const spotText = formatRatio(pairSpot(base, quote) ?? 0);
   useEffect(() => {
-    if (priceTouched.current || !spotText || !baseId || !quoteId) return;
+    if (!baseId || !quoteId) return;
     const key = `${baseId}:${quoteId}`;
+    if (priceTouched.current && autoPair.current === key) return;
+    if (!spotText) {
+      if (priceTouched.current && autoPair.current === key) return;
+      if (autoPair.current !== key) {
+        priceTouched.current = false;
+        setPriceState("");
+      }
+      return;
+    }
     if (autoPair.current === key) return;
+    priceTouched.current = false;
     autoPair.current = key;
     const next = applyPrice(spotText, anchor, total, quantity);
     setPriceState(spotText);
     setTotalState(next.total);
     setQuantityState(next.quantity);
-    // Only the pair or the first available spot should pre-fill. Later ticks must not fight an offset pill.
+    // Pair changes always retarget. A later spot tick must not fight a pill or a typed price.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseId, quoteId, spotText]);
 
@@ -663,6 +693,8 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     spotText,
     days,
     orders,
+    ordersReady,
+    refreshing,
     restricted,
     error,
     note,
@@ -702,6 +734,8 @@ type LimitApi = {
   spotText: string;
   days: string;
   orders: OrderView[];
+  ordersReady: boolean;
+  refreshing: boolean;
   restricted: string;
   error: string;
   note: string;
@@ -878,11 +912,14 @@ export function LimitOrderForm() {
 }
 
 export function ActiveLimitOrders() {
-  const { tokens, orders, cancel, cancellingId, fund, fundingId, error } = useLimits();
+  const { tokens, orders, ordersReady, refreshing, cancel, cancellingId, fund, fundingId, error } = useLimits();
   const [panel, setPanel] = useState<"active" | "history">("active");
+  const kept = useRef<{ active: OrderView[]; history: OrderView[] }>({ active: [], history: [] });
   const history = orders.filter((order) => ["CANCELED", "CANCELLED", "FILLED", "EXPIRED"].includes(order.fillStatus.toUpperCase()));
   const live = orders.filter((order) => !history.includes(order));
-  const rows = panel === "history" ? history : live;
+  const filtered = panel === "history" ? history : live;
+  if (filtered.length) kept.current[panel] = filtered;
+  const rows = filtered.length || !refreshing ? filtered : kept.current[panel];
   return (
     <section className="rounded-xl border border-line bg-surface p-5">
       <div className="flex items-center justify-between gap-3">
@@ -903,7 +940,7 @@ export function ActiveLimitOrders() {
       <p className="mt-1 text-xs text-secondary">Cancel is asynchronous. A final slice can still fill, and the order may end filled instead of canceled.</p>
       {error ? <div className="mt-3"><Notice tone="danger">{error}</Notice></div> : null}
       <div className="mt-4 grid gap-2">
-        {rows.length === 0 ? <p className="text-sm text-secondary">{panel === "history" ? "No past orders yet." : "No active orders yet."}</p> : null}
+        {rows.length === 0 && ordersReady && !refreshing ? <p className="text-sm text-secondary">{panel === "history" ? "No past orders yet." : "No active orders yet."}</p> : null}
         {rows.map((order) => {
           const baseToken = tokens.find((token) => token.assetId === order.baseAsset);
           const quoteToken = tokens.find((token) => token.assetId === order.quoteAsset);
