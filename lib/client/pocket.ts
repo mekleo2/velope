@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from "@/lib/client/api";
+import { ApiError, apiGet, apiPost } from "@/lib/client/api";
 import { normalizeErc191Signature } from "@/lib/client/erc191";
 import type { PocketSession } from "@/lib/client/session";
 import type { QuoteEnvelope, TokenInfo } from "@/lib/types";
@@ -208,21 +208,42 @@ export async function signIntent(args: {
   signMessageAsync: (args: { message: string }) => Promise<`0x${string}`>;
   session?: PocketSession | null;
   depositMemo?: string;
+  /** Limit orders are created under the user session. Pass it through so generate/submit can prove that owner. */
+  useSession?: boolean;
 }) {
-  const generated = (await apiPost("/api/intent/generate", {
+  const auth = args.useSession ? args.session : null;
+  const body = {
     signerId: args.signer,
     depositAddress: args.depositAddress,
     ...(args.depositMemo ? { depositMemo: args.depositMemo } : {}),
-  })) as { intent?: { standard?: string; payload?: unknown } };
+  };
+  let generated: { intent?: { standard?: string; payload?: unknown } };
+  try {
+    generated = (await apiPost("/api/intent/generate", body, auth)) as { intent?: { standard?: string; payload?: unknown } };
+  } catch (reason) {
+    if (auth && reason instanceof ApiError && (reason.status === 401 || reason.status === 403)) {
+      generated = (await apiPost("/api/intent/generate", body)) as { intent?: { standard?: string; payload?: unknown } };
+    } else {
+      throw reason;
+    }
+  }
   if (generated.intent?.standard !== "erc191" || typeof generated.intent.payload !== "string") {
     throw new Error("1Click did not return an erc191 string payload. Nothing was rewritten.");
   }
   const payload = generated.intent.payload;
   const signatureHex = await args.signMessageAsync({ message: payload });
   const normalized = normalizeErc191Signature(signatureHex);
-  const submitted = await apiPost("/api/intent/submit", {
-    signedData: { standard: "erc191", payload, signature: normalized.signature },
-  });
+  const signedData = { standard: "erc191", payload, signature: normalized.signature };
+  let submitted: unknown;
+  try {
+    submitted = await apiPost("/api/intent/submit", { signedData }, auth);
+  } catch (reason) {
+    if (auth && reason instanceof ApiError && (reason.status === 401 || reason.status === 403)) {
+      submitted = await apiPost("/api/intent/submit", { signedData });
+    } else {
+      throw reason;
+    }
+  }
   return { submitted, normalized, payload };
 }
 

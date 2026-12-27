@@ -1,5 +1,5 @@
 import { requireAccount } from "@/lib/server/addresses";
-import { jsonError, oneClick, OneClickError } from "@/lib/server/oneclick";
+import { bearerFrom, jsonError, oneClick, OneClickError } from "@/lib/server/oneclick";
 
 export async function POST(request: Request) {
   try {
@@ -15,10 +15,12 @@ export async function POST(request: Request) {
       depositAddress: body.depositAddress,
     };
     if (body.depositMemo) intentBody.depositMemo = body.depositMemo;
+    const bearer = bearerFrom(request);
     try {
       const payload = await oneClick("/v0/generate-intent", {
         method: "POST",
         body: JSON.stringify(intentBody),
+        bearer,
       });
       return Response.json(payload);
     } catch (error) {
@@ -31,6 +33,7 @@ export async function POST(request: Request) {
             signerId,
             depositAddress: body.depositAddress,
           }),
+          bearer,
         });
         return Response.json(payload);
       }

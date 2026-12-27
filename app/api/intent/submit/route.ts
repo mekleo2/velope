@@ -1,5 +1,5 @@
 import { erc191SignedData } from "@/lib/server/erc191";
-import { jsonError, oneClick } from "@/lib/server/oneclick";
+import { bearerFrom, jsonError, oneClick } from "@/lib/server/oneclick";
 
 export async function POST(request: Request) {
   try {
@@ -13,6 +13,7 @@ export async function POST(request: Request) {
     const payload = await oneClick("/v0/submit-intent", {
       method: "POST",
       body: JSON.stringify({ type: "swap_transfer", signedData }),
+      bearer: bearerFrom(request),
     });
     return Response.json(payload);
   } catch (error) {

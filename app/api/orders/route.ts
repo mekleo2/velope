@@ -44,13 +44,18 @@ export async function POST(request: Request) {
       return Response.json({ message: "Price must be quote tokens per 1 base token." }, { status: 400 });
     }
     const account = requireAccount(body.account);
+    const baseAsset = requireAssetId(body.baseAsset, "baseAsset");
+    const quoteAsset = requireAssetId(body.quoteAsset, "quoteAsset");
+    if (baseAsset === quoteAsset) {
+      return Response.json({ message: "Base and quote must be different assets." }, { status: 400 });
+    }
     const payload = {
       data: {
         type: "orders",
         attributes: {
           orderType: "LIMIT",
-          baseAsset: requireAssetId(body.baseAsset, "baseAsset"),
-          quoteAsset: requireAssetId(body.quoteAsset, "quoteAsset"),
+          baseAsset,
+          quoteAsset,
           quantity: requireAmount(body.quantity),
           side: body.side,
           price,

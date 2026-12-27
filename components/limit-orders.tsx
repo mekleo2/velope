@@ -17,6 +17,7 @@ import {
   parseBalances,
   parseTokens,
   parseUnits,
+  requestBalanceRefresh,
   signIntent,
   spendableBalances,
   type PocketBalance,
@@ -285,10 +286,13 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [fundingId, setFundingId] = useState<string | null>(null);
   const pinnedPair = useRef(false);
   const touchedPair = useRef(false);
   const priceTouched = useRef(false);
   const autoPair = useRef("");
+  const seenFinal = useRef(new Set<string>());
+  const seededFinal = useRef(false);
 
   const base = tokens.find((token) => token.assetId === baseId);
   const quote = tokens.find((token) => token.assetId === quoteId);
@@ -298,20 +302,30 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     setError("");
   }
 
+  function clearAmounts() {
+    setQuantityState("");
+    setTotalState("");
+  }
   function setBaseId(value: string) {
     touchedPair.current = true;
     clearDraft();
+    clearAmounts();
+    if (value && value === quoteId) setQuoteIdState(baseId);
     setBaseIdState(value);
   }
   function setQuoteId(value: string) {
     touchedPair.current = true;
     clearDraft();
+    clearAmounts();
+    if (value && value === baseId) setBaseIdState(quoteId);
     setQuoteIdState(value);
   }
   function applyPrice(nextPrice: string, nextAnchor: "total" | "quantity", nextTotal: string, nextQuantity: string) {
     const baseDecimals = base?.decimals ?? 18;
     const quoteDecimals = quote?.decimals ?? 18;
-    if (!positiveDecimal(nextPrice)) return { total: nextTotal, quantity: nextQuantity };
+    if (!positiveDecimal(nextPrice)) {
+      return nextAnchor === "total" ? { total: nextTotal, quantity: "" } : { total: "", quantity: nextQuantity };
+    }
     const totalFilled = positiveDecimal(nextTotal);
     const quantityFilled = positiveDecimal(nextQuantity);
     if (totalFilled && (nextAnchor === "total" || !quantityFilled)) {
@@ -322,12 +336,9 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
   }
   function setSide(value: "SELL" | "BUY") {
     clearDraft();
-    const nextAnchor = value === "BUY" ? "total" : "quantity";
-    const next = applyPrice(price, nextAnchor, total, quantity);
     setSideState(value);
-    setAnchor(nextAnchor);
-    setTotalState(next.total);
-    setQuantityState(next.quantity);
+    setAnchor(value === "BUY" ? "total" : "quantity");
+    clearAmounts();
   }
   function setPrice(value: string, manual = true) {
     if (manual) priceTouched.current = true;
@@ -405,6 +416,13 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
       setTokens(nextTokens);
       setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
       setOrders(nextOrders);
+      if (!seededFinal.current) {
+        nextOrders.filter((order) => order.payoutFinal).forEach((order) => seenFinal.current.add(order.id));
+        seededFinal.current = true;
+      } else if (nextOrders.some((order) => order.payoutFinal && !seenFinal.current.has(order.id))) {
+        nextOrders.filter((order) => order.payoutFinal).forEach((order) => seenFinal.current.add(order.id));
+        requestBalanceRefresh();
+      }
       setRestricted("");
       if (address) await rememberLimitFills(mode, address, nextTokens, nextOrders);
     } catch (reason) {
@@ -451,16 +469,65 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address]);
 
+  async function waitForFundable(session: NonNullable<Awaited<ReturnType<typeof ensureSession>>>, orderId: string) {
+    let latest: OrderView | undefined;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      latest = ordersFrom(await apiGet(`/api/orders/${orderId}`, session))[0] ?? latest;
+      if (latest?.depositAddress && latest.fundAmount && /^\d+$/.test(latest.fundAmount)) return latest;
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    }
+    if (latest?.depositAddress) return latest;
+    throw new Error("The order did not return a deposit address and swap amount to fund.");
+  }
+
+  async function submitFunding(order: OrderView, session: NonNullable<Awaited<ReturnType<typeof ensureSession>>>) {
+    if (!address) throw new Error("Unlock the pocket first.");
+    if (!order.depositAddress) throw new Error("This order has no deposit address to fund.");
+    setNote("Funding order…");
+    let last: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await signIntent({
+          depositAddress: order.depositAddress,
+          signer: address,
+          signMessageAsync,
+          session,
+          depositMemo: order.depositMemo,
+          useSession: true,
+        });
+        last = null;
+        break;
+      } catch (reason) {
+        last = reason;
+        if (!/timed out|timeout|settlement service/i.test(messageFrom(reason)) || attempt === 2) throw reason;
+      }
+    }
+    if (last) throw last;
+    let refreshed: OrderView | undefined;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      refreshed = ordersFrom(await apiGet(`/api/orders/${order.id}`, session))[0] ?? refreshed;
+      const status = refreshed?.fillStatus.toUpperCase() ?? "";
+      if (status && status !== "AWAITING_DEPOSIT" && status !== "UNKNOWN") {
+        requestBalanceRefresh();
+        return refreshed;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    const status = refreshed?.fillStatus || "AWAITING_DEPOSIT";
+    throw new Error(`Funding was submitted, but the order is still ${status}. The pocket was not debited. Use Retry funding.`);
+  }
+
   async function place() {
-    if (!address || !base || !quote) return;
+    if (!address || !base || !quote || base.assetId === quote.assetId) return;
     setBusy(true);
     setError("");
-    setNote("");
+    setNote("Creating order…");
     try {
       const session = await ensureSession(address.toLowerCase());
       if (!session) throw new Error("Unlock the pocket first.");
       const qty = quantity.trim().replace(/^\./, "0.");
       const px = price.trim().replace(/^\./, "0.");
+      if (!positiveDecimal(qty) || !positiveDecimal(px)) throw new Error("Enter a target price and a base quantity.");
       if (side === "SELL") {
         const need = BigInt(parseUnits(qty, base.decimals));
         const held = balances.find((row) => row.assetId === base.assetId);
@@ -492,8 +559,9 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
         },
         session,
       );
-      const order = ordersFrom(created)[0];
-      if (!order?.depositAddress) throw new Error("The order did not return a deposit address to fund.");
+      const createdOrder = ordersFrom(created)[0];
+      if (!createdOrder?.id) throw new Error("1Click did not return an order id.");
+      const order = await waitForFundable(session, createdOrder.id);
       const spendAsset = side === "BUY" ? quote : base;
       if (order.fundAmount && /^\d+$/.test(order.fundAmount)) {
         const held = balances.find((row) => row.assetId === spendAsset.assetId);
@@ -504,29 +572,8 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
           if (gap) throw new Error(gap);
         }
       }
-      let last: unknown;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        try {
-          await signIntent({
-            depositAddress: order.depositAddress,
-            signer: address,
-            signMessageAsync,
-            session,
-            depositMemo: order.depositMemo,
-          });
-          last = null;
-          break;
-        } catch (reason) {
-          last = reason;
-          if (!/timed out|timeout|settlement service/i.test(messageFrom(reason)) || attempt === 2) throw reason;
-        }
-      }
-      if (last) throw last;
-      const refreshed = ordersFrom(await apiGet(`/api/orders/${order.id}`, session))[0];
-      if (refreshed?.fillStatus.toUpperCase() === "AWAITING_DEPOSIT") {
-        throw new Error("The limit order was created but the pocket deposit did not fund it. Check the amount and try again.");
-      }
-      setNote(`${side === "SELL" ? "Sell" : "Buy"} order funded from the pocket. No BSC gas.`);
+      const funded = await submitFunding(order, session);
+      setNote(funded?.fillStatus.toUpperCase() === "OPEN" ? "Open" : `${funded?.fillStatus ?? "Open"} — funded from the pocket. No BSC gas.`);
       setQuantityState("");
       setTotalState("");
       await load();
@@ -534,9 +581,32 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
       if (reason instanceof ApiError && (reason.status === 401 || reason.status === 403)) {
         setRestricted("Limit orders are not enabled for this API key yet. Market swap is unchanged.");
       }
+      setNote("");
       setError(limitMessage(reason));
+      await load().catch(() => undefined);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function fund(orderId: string) {
+    if (!address || fundingId || busy) return;
+    setFundingId(orderId);
+    setError("");
+    setNote("Funding order…");
+    try {
+      const session = await ensureSession(address.toLowerCase());
+      if (!session) throw new Error("Unlock the pocket first.");
+      const order = await waitForFundable(session, orderId);
+      const funded = await submitFunding(order, session);
+      setNote(funded?.fillStatus.toUpperCase() === "OPEN" ? "Open" : `${funded?.fillStatus ?? "Open"} — funded from the pocket. No BSC gas.`);
+      await load();
+    } catch (reason) {
+      setNote("");
+      setError(limitMessage(reason));
+      await load().catch(() => undefined);
+    } finally {
+      setFundingId(null);
     }
   }
 
@@ -598,6 +668,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     note,
     busy,
     cancellingId,
+    fundingId,
     base,
     quote,
     preview,
@@ -612,6 +683,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     fillShare,
     setDays,
     place,
+    fund,
     cancel,
   };
 
@@ -635,6 +707,7 @@ type LimitApi = {
   note: string;
   busy: boolean;
   cancellingId: string | null;
+  fundingId: string | null;
   base?: TokenInfo;
   quote?: TokenInfo;
   preview: string;
@@ -649,6 +722,7 @@ type LimitApi = {
   fillShare: (percent: number) => void;
   setDays: (value: string) => void;
   place: () => Promise<void>;
+  fund: (orderId: string) => Promise<void>;
   cancel: (orderId: string) => Promise<void>;
 };
 
@@ -768,24 +842,35 @@ export function LimitOrderForm() {
         </div>
       </div>
       <Field label="Quantity (base)">
-        <input id="limit-quantity" name="quantity" autoComplete="off" className={`${inputClass} discreet`} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="0.005" />
+        <input id="limit-quantity" name="quantity" autoComplete="off" className={`${inputClass} discreet`} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="0.00" />
       </Field>
+      {side === "SELL" ? (
+        <div className="flex flex-wrap gap-1.5">
+          {[25, 50, 75, 100].map((percent) => (
+            <button key={percent} type="button" className="h-8 rounded-lg border border-white/10 px-2.5 text-xs text-secondary hover:bg-[#22262C]" onClick={() => fillShare(percent)}>
+              {percent === 100 ? "Max" : `${percent}%`}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <Field label={side === "BUY" ? `Total spend (${quote?.symbol ?? "quote"})` : `Total receive (${quote?.symbol ?? "quote"})`}>
         <input id="limit-total" name="total" autoComplete="off" className={`${inputClass} discreet`} value={total} onChange={(event) => setTotal(event.target.value)} placeholder="0.00" />
       </Field>
-      <div className="flex flex-wrap gap-1.5">
-        {[25, 50, 75, 100].map((percent) => (
-          <button key={percent} type="button" className="h-8 rounded-lg border border-white/10 px-2.5 text-xs text-secondary hover:bg-[#22262C]" onClick={() => fillShare(percent)}>
-            {percent === 100 ? "Max" : `${percent}%`}
-          </button>
-        ))}
-      </div>
+      {side === "BUY" ? (
+        <div className="flex flex-wrap gap-1.5">
+          {[25, 50, 75, 100].map((percent) => (
+            <button key={percent} type="button" className="h-8 rounded-lg border border-white/10 px-2.5 text-xs text-secondary hover:bg-[#22262C]" onClick={() => fillShare(percent)}>
+              {percent === 100 ? "Max" : `${percent}%`}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <Field label="Deadline in days">
         <input id="limit-days" name="days" className={inputClass} value={days} onChange={(event) => setDays(event.target.value)} />
       </Field>
       {preview ? <p className="discreet text-sm text-secondary">{preview}</p> : null}
       {shortfall ? <Notice tone="danger">{shortfall}</Notice> : null}
-      <Primary disabled={!address || busy} onClick={() => void place()}>Sign limit order</Primary>
+      <Primary disabled={!address || busy || !baseId || !quoteId || baseId === quoteId || !positiveDecimal(quantity)} onClick={() => void place()}>Sign limit order</Primary>
       {note ? <Notice tone="ok">{note}</Notice> : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}
     </div>
@@ -793,15 +878,35 @@ export function LimitOrderForm() {
 }
 
 export function ActiveLimitOrders() {
-  const { tokens, orders, cancel, cancellingId } = useLimits();
+  const { tokens, orders, cancel, cancellingId, fund, fundingId, error } = useLimits();
+  const [panel, setPanel] = useState<"active" | "history">("active");
+  const history = orders.filter((order) => ["CANCELED", "CANCELLED", "FILLED", "EXPIRED"].includes(order.fillStatus.toUpperCase()));
+  const live = orders.filter((order) => !history.includes(order));
+  const rows = panel === "history" ? history : live;
   return (
     <section className="rounded-xl border border-line bg-surface p-5">
-      <h2 className="text-base font-medium">Active limit orders</h2>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-base font-medium">Limit orders</h2>
+        <div className="flex gap-1 rounded-lg bg-[#1B1E23] p-1">
+          {(["active", "history"] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={`h-8 rounded-md px-2.5 text-xs ${panel === value ? "bg-[#22262C] text-fg" : "text-secondary"}`}
+              onClick={() => setPanel(value)}
+            >
+              {value === "active" ? "Active" : "History"}
+            </button>
+          ))}
+        </div>
+      </div>
       <p className="mt-1 text-xs text-secondary">Cancel is asynchronous. A final slice can still fill, and the order may end filled instead of canceled.</p>
+      {error ? <div className="mt-3"><Notice tone="danger">{error}</Notice></div> : null}
       <div className="mt-4 grid gap-2">
-        {orders.length === 0 ? <p className="text-sm text-secondary">No active orders yet.</p> : null}
-        {orders.map((order) => {
+        {rows.length === 0 ? <p className="text-sm text-secondary">{panel === "history" ? "No past orders yet." : "No active orders yet."}</p> : null}
+        {rows.map((order) => {
           const baseToken = tokens.find((token) => token.assetId === order.baseAsset);
+          const quoteToken = tokens.find((token) => token.assetId === order.quoteAsset);
           const remaining = (() => {
             try {
               const left = BigInt(order.quantity) - BigInt(order.filled);
@@ -813,6 +918,12 @@ export function ActiveLimitOrders() {
           const status = order.fillStatus.toUpperCase();
           const pill = cancellingId === order.id ? { label: "Cancelling...", className: "tag text-secondary" } : pillFor(order.fillStatus, order.payoutFinal);
           const terminal = ["CANCELED", "CANCELLED", "PENDING_CANCEL", "FILLED", "EXPIRED"].includes(status) || order.payoutFinal;
+          const awaiting = status === "AWAITING_DEPOSIT";
+          const when = (() => {
+            const date = new Date(order.deadline);
+            if (Number.isNaN(date.getTime())) return order.deadline;
+            return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+          })();
           return (
             <div key={order.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3 text-sm">
               <div className="flex items-center justify-between gap-2">
@@ -820,19 +931,33 @@ export function ActiveLimitOrders() {
                 <span className={pill.className}>{pill.label}</span>
               </div>
               <p className="discreet mt-2 font-mono text-xs tabular-nums">
-                {formatDisplay(order.quantity, baseToken?.decimals ?? 18)} base at {order.price}
+                {formatDisplay(order.quantity, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? "base"} at {order.price} {quoteToken?.symbol ?? "quote"}
               </p>
-              <p className="text-xs text-muted">Filled {formatDisplay(order.filled, baseToken?.decimals ?? 18)} · remaining {formatDisplay(remaining, baseToken?.decimals ?? 18)}</p>
-              <p className="font-mono text-xs tabular-nums text-muted">{order.deadline}</p>
-              {!terminal ? (
-                <button
-                  type="button"
-                  disabled={cancellingId === order.id}
-                  className="mt-2 h-8 rounded-lg border border-white/10 bg-[#141619] px-3 text-xs hover:bg-[#22262C] disabled:cursor-not-allowed disabled:opacity-60"
-                  onClick={() => void cancel(order.id)}
-                >
-                  {cancellingId === order.id ? "Cancelling..." : "Cancel"}
-                </button>
+              <p className="text-xs text-muted">Filled {formatDisplay(order.filled, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""} · remaining {formatDisplay(remaining, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""}</p>
+              <p className="text-xs text-muted">{when}</p>
+              {!terminal || awaiting ? (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {awaiting ? (
+                    <button
+                      type="button"
+                      disabled={fundingId === order.id}
+                      className="h-8 rounded-lg border border-[rgba(212,175,106,0.4)] bg-[#141619] px-3 text-xs text-[#D4AF6A] hover:bg-[#22262C] disabled:cursor-not-allowed disabled:opacity-60"
+                      onClick={() => void fund(order.id)}
+                    >
+                      {fundingId === order.id ? "Funding order…" : "Fund order"}
+                    </button>
+                  ) : null}
+                  {!terminal ? (
+                    <button
+                      type="button"
+                      disabled={cancellingId === order.id}
+                      className="h-8 rounded-lg border border-white/10 bg-[#141619] px-3 text-xs hover:bg-[#22262C] disabled:cursor-not-allowed disabled:opacity-60"
+                      onClick={() => void cancel(order.id)}
+                    >
+                      {cancellingId === order.id ? "Cancelling..." : "Cancel"}
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           );
