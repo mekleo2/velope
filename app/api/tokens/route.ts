@@ -5,6 +5,11 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
 
+function readPrice(value: unknown) {
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
+  return Number.isFinite(number) && number > 0 ? number : undefined;
+}
+
 function readTokens(payload: unknown): TokenInfo[] {
   const record = asRecord(payload);
   const list = Array.isArray(payload)
@@ -29,7 +34,7 @@ function readTokens(payload: unknown): TokenInfo[] {
         decimals: Number(token.decimals ?? 18),
         blockchain: String(token.blockchain ?? token.chain ?? ""),
         contractAddress: typeof contract === "string" ? contract : undefined,
-        price: typeof token.price === "number" ? token.price : undefined,
+        price: readPrice(token.price),
       },
     ];
   });

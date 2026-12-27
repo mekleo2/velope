@@ -185,6 +185,31 @@ function totalFromQuantity(quantity: string, price: string, quoteDecimals: numbe
   return fromScaled(product / 10n ** BigInt(drop), places);
 }
 
+function formatRatio(value: number) {
+  if (!(value > 0) || !Number.isFinite(value)) return "";
+  if (value >= 10) return value.toFixed(2).replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+  const digits = value >= 1 ? 5 : 6;
+  const precise = value.toPrecision(digits);
+  if (!/[eE]/.test(precise)) return precise.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  const [mantissa, expRaw] = precise.toLowerCase().split("e");
+  const exp = Number(expRaw);
+  const [whole, fraction = ""] = mantissa.split(".");
+  const digitsAll = `${whole}${fraction}`;
+  if (exp >= 0) {
+    const padded = digitsAll.padEnd(whole.length + exp, "0");
+    const head = padded.slice(0, whole.length + exp) || "0";
+    const tail = padded.slice(whole.length + exp).replace(/0+$/, "");
+    return tail ? `${head}.${tail}` : head;
+  }
+  return `0.${"0".repeat(-exp - 1)}${digitsAll}`.replace(/0+$/, "");
+}
+
+function pairSpot(base?: TokenInfo, quote?: TokenInfo) {
+  if (!base?.price || !quote?.price || base.price <= 0 || quote.price <= 0) return null;
+  const ratio = base.price / quote.price;
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : null;
+}
+
 function shareOfBalance(raw: string, decimals: number, symbol: string, percent: number) {
   let units = 0n;
   try {
@@ -194,6 +219,32 @@ function shareOfBalance(raw: string, decimals: number, symbol: string, percent: 
   }
   const share = percent >= 100 ? units : (units * BigInt(percent)) / 100n;
   return maxSpendAmount(share.toString(), decimals, symbol);
+}
+
+function maxBuyQuantity(raw: string, quoteDecimals: number, price: string, baseDecimals: number) {
+  let held = 0n;
+  try {
+    held = BigInt(raw || "0");
+  } catch {
+    return null;
+  }
+  if (held <= 1n || !positiveDecimal(price)) return null;
+  const budget = held - 1n;
+  const places = Math.min(6, baseDecimals);
+  const priceUnits = scaled(price, 18);
+  if (priceUnits == null || priceUnits <= 0n) return null;
+  const units = (budget * 10n ** BigInt(places) * 10n ** 18n) / (priceUnits * 10n ** BigInt(quoteDecimals));
+  let quantity = fromScaled(units, places);
+  for (let guard = 0; quantity && quoteNotional(quantity, price, quoteDecimals) > held && guard < 12; guard += 1) {
+    const current = scaled(quantity, places);
+    if (current == null || current <= 1n) {
+      quantity = "";
+      break;
+    }
+    quantity = fromScaled(current - 1n, places);
+  }
+  if (!quantity) return { total: "", quantity: "" };
+  return { total: totalFromQuantity(quantity, price, quoteDecimals), quantity };
 }
 
 function limitMessage(reason: unknown) {
@@ -236,6 +287,8 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const pinnedPair = useRef(false);
   const touchedPair = useRef(false);
+  const priceTouched = useRef(false);
+  const autoPair = useRef("");
 
   const base = tokens.find((token) => token.assetId === baseId);
   const quote = tokens.find((token) => token.assetId === quoteId);
@@ -276,12 +329,19 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     setTotalState(next.total);
     setQuantityState(next.quantity);
   }
-  function setPrice(value: string) {
+  function setPrice(value: string, manual = true) {
+    if (manual) priceTouched.current = true;
     clearDraft();
     const next = applyPrice(value, anchor, total, quantity);
     setPriceState(value);
     setTotalState(next.total);
     setQuantityState(next.quantity);
+  }
+  function applyOffset(percent: number) {
+    const spot = pairSpot(base, quote);
+    if (spot == null) return;
+    const next = formatRatio((spot * (100 + percent)) / 100);
+    if (next) setPrice(next, false);
   }
   function setQuantity(value: string) {
     clearDraft();
@@ -299,6 +359,25 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     if (side === "BUY") {
       const held = quote ? balances.find((row) => row.assetId === quote.assetId) : undefined;
       if (!held) return;
+      if (percent >= 100) {
+        let raw = 0n;
+        try {
+          raw = BigInt(held.raw || "0");
+        } catch {
+          raw = 0n;
+        }
+        if (raw > 0n) raw -= 1n;
+        const guarded = maxBuyQuantity(held.raw, held.decimals, price, base?.decimals ?? 18);
+        if (guarded) {
+          clearDraft();
+          setAnchor("total");
+          setTotalState(guarded.total);
+          setQuantityState(guarded.quantity);
+          return;
+        }
+        setTotal(shareOfBalance(raw.toString(), held.decimals, held.symbol, 100));
+        return;
+      }
       setTotal(shareOfBalance(held.raw, held.decimals, held.symbol, percent));
       return;
     }
@@ -350,6 +429,20 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     setBaseIdState(bnb);
     setQuoteIdState(usdt);
   }, [tokens]);
+
+  const spotText = formatRatio(pairSpot(base, quote) ?? 0);
+  useEffect(() => {
+    if (priceTouched.current || !spotText || !baseId || !quoteId) return;
+    const key = `${baseId}:${quoteId}`;
+    if (autoPair.current === key) return;
+    autoPair.current = key;
+    const next = applyPrice(spotText, anchor, total, quantity);
+    setPriceState(spotText);
+    setTotalState(next.total);
+    setQuantityState(next.quantity);
+    // Only the pair or the first available spot should pre-fill. Later ticks must not fight an offset pill.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseId, quoteId, spotText]);
 
   useEffect(() => {
     void load().catch(() => undefined);
@@ -497,6 +590,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     price,
     quantity,
     total,
+    spotText,
     days,
     orders,
     restricted,
@@ -512,6 +606,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     setQuoteId,
     setSide,
     setPrice,
+    applyOffset,
     setQuantity,
     setTotal,
     fillShare,
@@ -532,6 +627,7 @@ type LimitApi = {
   price: string;
   quantity: string;
   total: string;
+  spotText: string;
   days: string;
   orders: OrderView[];
   restricted: string;
@@ -546,7 +642,8 @@ type LimitApi = {
   setBaseId: (value: string) => void;
   setQuoteId: (value: string) => void;
   setSide: (value: "SELL" | "BUY") => void;
-  setPrice: (value: string) => void;
+  setPrice: (value: string, manual?: boolean) => void;
+  applyOffset: (percent: number) => void;
   setQuantity: (value: string) => void;
   setTotal: (value: string) => void;
   fillShare: (percent: number) => void;
@@ -573,6 +670,7 @@ export function LimitOrderForm() {
     price,
     quantity,
     total,
+    spotText,
     days,
     restricted,
     error,
@@ -580,11 +678,13 @@ export function LimitOrderForm() {
     busy,
     preview,
     shortfall,
+    base,
     quote,
     setBaseId,
     setQuoteId,
     setSide,
     setPrice,
+    applyOffset,
     setQuantity,
     setTotal,
     fillShare,
@@ -622,9 +722,51 @@ export function LimitOrderForm() {
       <Field label="Quote asset">
         <TokenCombobox variant="destination" tokens={tokens} value={quoteId} exclude={baseId} onChange={setQuoteId} />
       </Field>
-      <Field label="Target price (quote per 1 base)">
-        <input id="limit-price" name="price" className={inputClass} value={price} onChange={(event) => setPrice(event.target.value)} placeholder="400" />
-      </Field>
+      <div className="block text-sm text-secondary">
+        <span className="flex items-center justify-between gap-3">
+          <span>Target price (quote per 1 base)</span>
+          {spotText ? (
+            <button type="button" className="shrink-0 text-xs text-[#D4AF6A] hover:underline" onClick={() => applyOffset(0)}>
+              Market: ~{spotText} {quote?.symbol ?? ""}
+            </button>
+          ) : null}
+        </span>
+        <div className="mt-1.5 grid gap-1.5">
+          <input
+            id="limit-price"
+            name="price"
+            autoComplete="off"
+            className={inputClass}
+            value={price}
+            onChange={(event) => setPrice(event.target.value)}
+            placeholder={spotText || "0.00"}
+          />
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { label: "-5%", percent: -5 },
+              { label: "-2%", percent: -2 },
+              { label: "Market", percent: 0 },
+              { label: "+2%", percent: 2 },
+              { label: "+5%", percent: 5 },
+            ].map((pill) => {
+              const active = spotText ? formatRatio(((pairSpot(base, quote) ?? 0) * (100 + pill.percent)) / 100) === price : false;
+              return (
+                <button
+                  key={pill.label}
+                  type="button"
+                  disabled={!spotText}
+                  className={`h-8 rounded-lg border px-2.5 text-xs disabled:cursor-not-allowed disabled:opacity-40 ${
+                    active ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary hover:bg-[#22262C]"
+                  }`}
+                  onClick={() => applyOffset(pill.percent)}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
       <Field label="Quantity (base)">
         <input id="limit-quantity" name="quantity" autoComplete="off" className={`${inputClass} discreet`} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="0.005" />
       </Field>
