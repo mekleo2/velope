@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { inputClass } from "@/components/kit";
-import { bscToken, findSwapToken, invoiceTokens, networkLabel } from "@/lib/client/invoice";
+import { bscToken, invoiceTokens, networkLabel } from "@/lib/client/invoice";
 import type { TokenInfo } from "@/lib/types";
 
 const BSC_PIN = ["BNB", "USDT", "USDC"];
@@ -88,18 +88,18 @@ export function TokenCombobox({
   const pills =
     variant === "destination"
       ? [
-          { label: "BNB", id: findSwapToken(tokens, "BNB", ["bsc"])?.assetId },
-          { label: "USDT", id: findSwapToken(tokens, "USDT", ["bsc"])?.assetId },
-          { label: "USDC", id: findSwapToken(tokens, "USDC", ["bsc"])?.assetId },
-          { label: "ETH", id: findSwapToken(tokens, "ETH", ["eth", "ethereum"])?.assetId },
-          { label: "SOL", id: findSwapToken(tokens, "SOL", ["sol", "solana"])?.assetId },
-          { label: "BTC", id: findSwapToken(tokens, "BTC", ["btc", "bitcoin"])?.assetId },
+          { label: "BNB", id: bscToken(tokens, "BNB")?.assetId, soon: false },
+          { label: "USDT", id: bscToken(tokens, "USDT")?.assetId, soon: false },
+          { label: "USDC", id: bscToken(tokens, "USDC")?.assetId, soon: false },
+          { label: "ETH", id: undefined, soon: true },
+          { label: "SOL", id: undefined, soon: true },
+          { label: "BTC", id: undefined, soon: true },
         ]
       : [
-          { label: "Any", id: "" },
-          { label: "USDC (BSC)", id: bscToken(tokens, "USDC")?.assetId },
-          { label: "USDT (BSC)", id: bscToken(tokens, "USDT")?.assetId },
-          { label: "BNB (BSC)", id: bscToken(tokens, "BNB")?.assetId },
+          { label: "Any", id: "", soon: false },
+          { label: "USDC (BSC)", id: bscToken(tokens, "USDC")?.assetId, soon: false },
+          { label: "USDT (BSC)", id: bscToken(tokens, "USDT")?.assetId, soon: false },
+          { label: "BNB (BSC)", id: bscToken(tokens, "BNB")?.assetId, soon: false },
         ];
 
   function choose(assetId: string) {
@@ -117,19 +117,32 @@ export function TokenCombobox({
   return (
     <div className={spanCard ? "relative -mx-4 w-[calc(100%+2rem)]" : "relative w-full"}>
       <div className={showPills ? "mb-2 flex flex-wrap gap-1.5" : "hidden"}>
-        {pills.map((pill) => (
-          <button
-            key={pill.label}
-            type="button"
-            disabled={pill.id === undefined || pill.id === exclude}
-            onClick={() => pill.id !== undefined && choose(pill.id)}
-            className={`h-8 rounded-lg border px-2.5 text-xs disabled:opacity-40 ${
-              pill.id !== undefined && value === pill.id ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"
-            }`}
-          >
-            {pill.label}
-          </button>
-        ))}
+        {pills.map((pill) =>
+          pill.soon ? (
+            <button
+              key={pill.label}
+              type="button"
+              disabled
+              title="Soon"
+              className="inline-flex h-8 cursor-not-allowed items-center gap-1 rounded-lg border border-white/10 px-2.5 text-xs text-muted opacity-60"
+            >
+              {pill.label}
+              <span className="rounded bg-white/10 px-1 text-[10px] uppercase tracking-wide">Soon</span>
+            </button>
+          ) : (
+            <button
+              key={pill.label}
+              type="button"
+              disabled={pill.id === undefined || pill.id === exclude}
+              onClick={() => pill.id !== undefined && choose(pill.id)}
+              className={`h-8 rounded-lg border px-2.5 text-xs disabled:cursor-not-allowed disabled:opacity-40 ${
+                pill.id !== undefined && value === pill.id ? "border-[rgba(212,175,106,0.4)] bg-[#22262C] text-fg" : "border-white/10 text-secondary"
+              }`}
+            >
+              {pill.label}
+            </button>
+          ),
+        )}
       </div>
       <input
         className={spanCard ? `${inputClass} mx-4 !w-[calc(100%-2rem)]` : inputClass}

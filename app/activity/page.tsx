@@ -297,9 +297,9 @@ export default function ActivityPage() {
     const cancelled = value === "CANCELLED" || value === "CANCELED" || phase === "cancelled";
     const limit = /limit order/i.test(record.memo);
     const privateFill = record.kind === "swap" || limit;
-    const receiptData = Boolean(record.signedQuote);
+    const receiptData = Boolean(record.signedQuote) || record.statusPayload != null;
     const settled = value === "SUCCESS" || value === "CONFIRMED" || value === "SETTLED" || value === "FILLED" || value === "CLAIMED";
-    const claimed = record.kind === "cash" && (value === "CLAIMED" || phase === "claimed" || cashPhase(record.status, false) === "claimed");
+    const cashSettled = record.kind === "cash" && (value === "SETTLED" || value === "CLAIMED" || value === "SUCCESS" || value === "CONFIRMED" || phase === "claimed" || cashPhase(record.status, false) === "claimed");
     if (privateFill) {
       return { proof: !failed && !cancelled && settled, copy: false, receipt: false, scan: false, variant: "private" as const };
     }
@@ -311,7 +311,7 @@ export default function ActivityPage() {
       return { proof: false, copy: false, receipt: false, scan: Boolean(record.txHash), variant: "payout" as const };
     }
     if (record.kind === "cash") {
-      if (!claimed) return { proof: false, copy: false, receipt: false, scan: Boolean(record.txHash), variant: "payout" as const };
+      if (!cashSettled) return { proof: false, copy: false, receipt: false, scan: Boolean(record.txHash), variant: "payout" as const };
       return { proof: true, copy: receiptData, receipt: receiptData, scan: Boolean(record.txHash), variant: "payout" as const };
     }
     if (record.kind === "payout" && settled) {

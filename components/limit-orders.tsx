@@ -13,6 +13,7 @@ import {
   formatPretty,
   formatUnits,
   insufficientBalance,
+  maxSpendAmount,
   parseBalances,
   parseTokens,
   parseUnits,
@@ -145,6 +146,56 @@ function money(raw: bigint, decimals: number) {
   return formatPretty(full);
 }
 
+function positiveDecimal(value: string) {
+  const cleaned = value.trim().replace(/^\./, "0.");
+  return /^\d+(\.\d+)?$/.test(cleaned) && Number(cleaned) > 0;
+}
+
+function scaled(value: string, decimals: number) {
+  const cleaned = value.trim().replace(/^\./, "0.");
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) return null;
+  const [whole, fraction = ""] = cleaned.split(".");
+  const kept = fraction.slice(0, decimals);
+  return BigInt(whole) * 10n ** BigInt(decimals) + BigInt(kept.padEnd(decimals, "0") || "0");
+}
+
+function fromScaled(units: bigint, decimals: number) {
+  if (units <= 0n) return "";
+  const base = 10n ** BigInt(decimals);
+  const whole = units / base;
+  const fraction = (units % base).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole.toString();
+}
+
+function quantityFromTotal(total: string, price: string, baseDecimals: number) {
+  const places = Math.min(6, baseDecimals);
+  const totalUnits = scaled(total, 18);
+  const priceUnits = scaled(price, 18);
+  if (totalUnits == null || priceUnits == null || priceUnits <= 0n) return "";
+  return fromScaled((totalUnits * 10n ** BigInt(places)) / priceUnits, places);
+}
+
+function totalFromQuantity(quantity: string, price: string, quoteDecimals: number) {
+  const places = Math.min(8, quoteDecimals);
+  const quantityUnits = scaled(quantity, 18);
+  const priceUnits = scaled(price, 18);
+  if (quantityUnits == null || priceUnits == null || quantityUnits <= 0n || priceUnits <= 0n) return "";
+  const product = quantityUnits * priceUnits;
+  const drop = 36 - places;
+  return fromScaled(product / 10n ** BigInt(drop), places);
+}
+
+function shareOfBalance(raw: string, decimals: number, symbol: string, percent: number) {
+  let units = 0n;
+  try {
+    units = BigInt(raw || "0");
+  } catch {
+    return "";
+  }
+  const share = percent >= 100 ? units : (units * BigInt(percent)) / 100n;
+  return maxSpendAmount(share.toString(), decimals, symbol);
+}
+
 function limitMessage(reason: unknown) {
   const message = messageFrom(reason);
   if (/rabbitmq|amqp|exchange|routing key|broker|timed out|timeout|settlement service/i.test(message)) {
@@ -174,6 +225,8 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
   const [side, setSideState] = useState<"SELL" | "BUY">("SELL");
   const [price, setPriceState] = useState("");
   const [quantity, setQuantityState] = useState("");
+  const [total, setTotalState] = useState("");
+  const [anchor, setAnchor] = useState<"total" | "quantity">("quantity");
   const [days, setDaysState] = useState("7");
   const [orders, setOrders] = useState<OrderView[]>([]);
   const [restricted, setRestricted] = useState("");
@@ -202,17 +255,56 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     clearDraft();
     setQuoteIdState(value);
   }
+  function applyPrice(nextPrice: string, nextAnchor: "total" | "quantity", nextTotal: string, nextQuantity: string) {
+    const baseDecimals = base?.decimals ?? 18;
+    const quoteDecimals = quote?.decimals ?? 18;
+    if (!positiveDecimal(nextPrice)) return { total: nextTotal, quantity: nextQuantity };
+    const totalFilled = positiveDecimal(nextTotal);
+    const quantityFilled = positiveDecimal(nextQuantity);
+    if (totalFilled && (nextAnchor === "total" || !quantityFilled)) {
+      return { total: nextTotal, quantity: quantityFromTotal(nextTotal, nextPrice, baseDecimals) };
+    }
+    if (quantityFilled) return { total: totalFromQuantity(nextQuantity, nextPrice, quoteDecimals), quantity: nextQuantity };
+    return { total: nextTotal, quantity: nextQuantity };
+  }
   function setSide(value: "SELL" | "BUY") {
     clearDraft();
+    const nextAnchor = value === "BUY" ? "total" : "quantity";
+    const next = applyPrice(price, nextAnchor, total, quantity);
     setSideState(value);
+    setAnchor(nextAnchor);
+    setTotalState(next.total);
+    setQuantityState(next.quantity);
   }
   function setPrice(value: string) {
     clearDraft();
+    const next = applyPrice(value, anchor, total, quantity);
     setPriceState(value);
+    setTotalState(next.total);
+    setQuantityState(next.quantity);
   }
   function setQuantity(value: string) {
     clearDraft();
+    setAnchor("quantity");
     setQuantityState(value);
+    setTotalState(positiveDecimal(price) && positiveDecimal(value) ? totalFromQuantity(value, price, quote?.decimals ?? 18) : "");
+  }
+  function setTotal(value: string) {
+    clearDraft();
+    setAnchor("total");
+    setTotalState(value);
+    setQuantityState(positiveDecimal(price) && positiveDecimal(value) ? quantityFromTotal(value, price, base?.decimals ?? 18) : "");
+  }
+  function fillShare(percent: number) {
+    if (side === "BUY") {
+      const held = quote ? balances.find((row) => row.assetId === quote.assetId) : undefined;
+      if (!held) return;
+      setTotal(shareOfBalance(held.raw, held.decimals, held.symbol, percent));
+      return;
+    }
+    const held = base ? balances.find((row) => row.assetId === base.assetId) : undefined;
+    if (!held) return;
+    setQuantity(shareOfBalance(held.raw, held.decimals, held.symbol, percent));
   }
   function setDays(value: string) {
     clearDraft();
@@ -343,6 +435,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
       }
       setNote(`${side === "SELL" ? "Sell" : "Buy"} order funded from the pocket. No BSC gas.`);
       setQuantityState("");
+      setTotalState("");
       await load();
     } catch (reason) {
       if (reason instanceof ApiError && (reason.status === 401 || reason.status === 403)) {
@@ -374,6 +467,20 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
 
   const normalizedQty = quantity.trim().replace(/^\./, "0.");
   const normalizedPx = price.trim().replace(/^\./, "0.");
+  const shortfall = (() => {
+    const spend = side === "SELL" ? { asset: base, amount: quantity } : { asset: quote, amount: total };
+    if (!spend.asset || !positiveDecimal(spend.amount)) return "";
+    const need = scaled(spend.amount, spend.asset.decimals);
+    if (need == null) return "";
+    const held = balances.find((row) => row.assetId === spend.asset?.assetId);
+    let raw = 0n;
+    try {
+      raw = BigInt(held?.raw && /^\d+$/.test(held.raw) ? held.raw : "0");
+    } catch {
+      raw = 0n;
+    }
+    return insufficientBalance(spend.asset.symbol, need, raw, spend.asset.decimals);
+  })();
   const preview =
     base && quote && /^\d+(\.\d+)?$/.test(normalizedQty) && /^\d+(\.\d+)?$/.test(normalizedPx) && Number(normalizedQty) > 0 && Number(normalizedPx) > 0
       ? side === "BUY"
@@ -389,6 +496,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     side,
     price,
     quantity,
+    total,
     days,
     orders,
     restricted,
@@ -399,11 +507,14 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     base,
     quote,
     preview,
+    shortfall,
     setBaseId,
     setQuoteId,
     setSide,
     setPrice,
     setQuantity,
+    setTotal,
+    fillShare,
     setDays,
     place,
     cancel,
@@ -420,6 +531,7 @@ type LimitApi = {
   side: "SELL" | "BUY";
   price: string;
   quantity: string;
+  total: string;
   days: string;
   orders: OrderView[];
   restricted: string;
@@ -430,11 +542,14 @@ type LimitApi = {
   base?: TokenInfo;
   quote?: TokenInfo;
   preview: string;
+  shortfall: string;
   setBaseId: (value: string) => void;
   setQuoteId: (value: string) => void;
   setSide: (value: "SELL" | "BUY") => void;
   setPrice: (value: string) => void;
   setQuantity: (value: string) => void;
+  setTotal: (value: string) => void;
+  fillShare: (percent: number) => void;
   setDays: (value: string) => void;
   place: () => Promise<void>;
   cancel: (orderId: string) => Promise<void>;
@@ -457,17 +572,22 @@ export function LimitOrderForm() {
     side,
     price,
     quantity,
+    total,
     days,
     restricted,
     error,
     note,
     busy,
     preview,
+    shortfall,
+    quote,
     setBaseId,
     setQuoteId,
     setSide,
     setPrice,
     setQuantity,
+    setTotal,
+    fillShare,
     setDays,
     place,
   } = useLimits();
@@ -506,12 +626,23 @@ export function LimitOrderForm() {
         <input id="limit-price" name="price" className={inputClass} value={price} onChange={(event) => setPrice(event.target.value)} placeholder="400" />
       </Field>
       <Field label="Quantity (base)">
-        <input id="limit-quantity" name="quantity" className={`${inputClass} discreet`} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="0.005" />
+        <input id="limit-quantity" name="quantity" autoComplete="off" className={`${inputClass} discreet`} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="0.005" />
       </Field>
+      <Field label={side === "BUY" ? `Total spend (${quote?.symbol ?? "quote"})` : `Total receive (${quote?.symbol ?? "quote"})`}>
+        <input id="limit-total" name="total" autoComplete="off" className={`${inputClass} discreet`} value={total} onChange={(event) => setTotal(event.target.value)} placeholder="0.00" />
+      </Field>
+      <div className="flex flex-wrap gap-1.5">
+        {[25, 50, 75, 100].map((percent) => (
+          <button key={percent} type="button" className="h-8 rounded-lg border border-white/10 px-2.5 text-xs text-secondary hover:bg-[#22262C]" onClick={() => fillShare(percent)}>
+            {percent === 100 ? "Max" : `${percent}%`}
+          </button>
+        ))}
+      </div>
       <Field label="Deadline in days">
         <input id="limit-days" name="days" className={inputClass} value={days} onChange={(event) => setDays(event.target.value)} />
       </Field>
       {preview ? <p className="discreet text-sm text-secondary">{preview}</p> : null}
+      {shortfall ? <Notice tone="danger">{shortfall}</Notice> : null}
       <Primary disabled={!address || busy} onClick={() => void place()}>Sign limit order</Primary>
       {note ? <Notice tone="ok">{note}</Notice> : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}
