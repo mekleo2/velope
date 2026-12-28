@@ -16,10 +16,10 @@ async function parse(response: Response) {
   return body;
 }
 
-export async function apiGet(path: string, session?: PocketSession | null) {
+export async function apiGet(path: string, session?: PocketSession | null, init?: { cache?: RequestCache }) {
   const headers = new Headers();
   if (session?.accessToken) headers.set("Authorization", `Bearer ${session.accessToken}`);
-  return parse(await fetch(path, { headers, cache: "no-store" }));
+  return parse(await fetch(path, { headers, cache: init?.cache ?? "no-store" }));
 }
 
 export async function apiPost(path: string, payload: unknown, session?: PocketSession | null) {

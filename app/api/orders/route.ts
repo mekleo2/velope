@@ -1,6 +1,10 @@
 import { quoteDeadline, requireAccount, requireAmount, requireAssetId } from "@/lib/server/addresses";
 import { bearerFrom, jsonError, oneClick, OneClickError } from "@/lib/server/oneclick";
 
+export const dynamic = "force-dynamic";
+
+const noStore = { "Cache-Control": "no-store, max-age=0" };
+
 function orderError(error: unknown) {
   if (error instanceof OneClickError) {
     const raw = error.message;
@@ -15,9 +19,9 @@ function orderError(error: unknown) {
 export async function GET(request: Request) {
   try {
     const bearer = bearerFrom(request);
-    if (!bearer) return Response.json({ message: "Unlock the pocket first." }, { status: 401 });
-    const listed = await oneClick("/v0/orders?page[size]=50", { bearer });
-    return Response.json(listed ?? { data: [] });
+    if (!bearer) return Response.json({ message: "Unlock the pocket first." }, { status: 401, headers: noStore });
+    const listed = await oneClick("/v0/orders?page[size]=50", { bearer, cache: "no-store" });
+    return Response.json(listed ?? { data: [] }, { headers: noStore });
   } catch (error) {
     return orderError(error);
   }

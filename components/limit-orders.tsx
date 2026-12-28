@@ -87,6 +87,11 @@ function readOrder(value: unknown): OrderView | null {
   };
 }
 
+function isTerminalStatus(status: string) {
+  const name = status.toUpperCase();
+  return name === "CANCELED" || name === "CANCELLED" || name === "FILLED" || name === "EXPIRED";
+}
+
 function ordersFrom(payload: unknown) {
   const record = asRecord(payload);
   const data = record?.data;
@@ -290,6 +295,8 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [fundingId, setFundingId] = useState<string | null>(null);
   const fundingLock = useRef<string | null>(null);
+  const fetchSeqRef = useRef(0);
+  const terminalStatusRef = useRef(new Map<string, string>());
   const pinnedPair = useRef(false);
   const touchedPair = useRef(false);
   const priceTouched = useRef(false);
@@ -422,15 +429,23 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     if (!address) return;
     const session = await ensureSession(address.toLowerCase());
     if (!session) return;
+    const seq = ++fetchSeqRef.current;
     setRefreshing(true);
     try {
       const [listed, tokenPayload, balancePayload] = await Promise.all([
-        apiGet("/api/orders", session),
+        apiGet("/api/orders", session, { cache: "no-store" }),
         apiGet("/api/tokens"),
         apiGet("/api/balances", session),
       ]);
+      if (seq !== fetchSeqRef.current) return;
       const nextTokens = parseTokens(tokenPayload);
-      const nextOrders = ordersFrom(listed);
+      const nextOrders = ordersFrom(listed).map((order) => {
+        const status = order.fillStatus.toUpperCase();
+        const remembered = terminalStatusRef.current.get(order.id);
+        if (remembered && !isTerminalStatus(status)) return { ...order, fillStatus: remembered };
+        if (isTerminalStatus(status)) terminalStatusRef.current.set(order.id, status);
+        return order;
+      });
       setTokens(nextTokens);
       setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
       setOrders(nextOrders);
@@ -458,7 +473,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
         setRestricted("Limit orders are not enabled for this API key yet. Market swap is unchanged.");
       }
     } finally {
-      setRefreshing(false);
+      if (seq === fetchSeqRef.current) setRefreshing(false);
     }
   }
 
