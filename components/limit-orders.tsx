@@ -289,6 +289,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
   const [busy, setBusy] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [fundingId, setFundingId] = useState<string | null>(null);
+  const fundingLock = useRef<string | null>(null);
   const pinnedPair = useRef(false);
   const touchedPair = useRef(false);
   const priceTouched = useRef(false);
@@ -434,6 +435,15 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
       setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
       setOrders(nextOrders);
       setOrdersReady(true);
+      const locked = fundingLock.current;
+      if (locked) {
+        const row = nextOrders.find((order) => order.id === locked);
+        const status = row?.fillStatus.toUpperCase() ?? "";
+        if (row && status && status !== "AWAITING_DEPOSIT" && status !== "UNKNOWN") {
+          fundingLock.current = null;
+          setFundingId(null);
+        }
+      }
       if (!seededFinal.current) {
         nextOrders.filter((order) => order.payoutFinal).forEach((order) => seenFinal.current.add(order.id));
         seededFinal.current = true;
@@ -552,6 +562,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     setBusy(true);
     setError("");
     setNote("Creating order…");
+    let createdId = "";
     try {
       const session = await ensureSession(address.toLowerCase());
       if (!session) throw new Error("Unlock the pocket first.");
@@ -591,6 +602,9 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
       );
       const createdOrder = ordersFrom(created)[0];
       if (!createdOrder?.id) throw new Error("1Click did not return an order id.");
+      createdId = createdOrder.id;
+      fundingLock.current = createdId;
+      setFundingId(createdId);
       const order = await waitForFundable(session, createdOrder.id);
       const spendAsset = side === "BUY" ? quote : base;
       if (order.fundAmount && /^\d+$/.test(order.fundAmount)) {
@@ -606,8 +620,12 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
       setNote(funded?.fillStatus.toUpperCase() === "OPEN" ? "Open" : `${funded?.fillStatus ?? "Open"} — funded from the pocket. No BSC gas.`);
       setQuantityState("");
       setTotalState("");
-      await load();
+      await load().catch(() => undefined);
     } catch (reason) {
+      if (createdId && fundingLock.current === createdId) {
+        fundingLock.current = null;
+        setFundingId(null);
+      }
       if (reason instanceof ApiError && (reason.status === 401 || reason.status === 403)) {
         setRestricted("Limit orders are not enabled for this API key yet. Market swap is unchanged.");
       }
@@ -620,7 +638,8 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
   }
 
   async function fund(orderId: string) {
-    if (!address || fundingId || busy) return;
+    if (!address || fundingLock.current || busy) return;
+    fundingLock.current = orderId;
     setFundingId(orderId);
     setError("");
     setNote("Funding order…");
@@ -630,13 +649,15 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
       const order = await waitForFundable(session, orderId);
       const funded = await submitFunding(order, session);
       setNote(funded?.fillStatus.toUpperCase() === "OPEN" ? "Open" : `${funded?.fillStatus ?? "Open"} — funded from the pocket. No BSC gas.`);
-      await load();
+      await load().catch(() => undefined);
     } catch (reason) {
+      if (fundingLock.current === orderId) {
+        fundingLock.current = null;
+        setFundingId(null);
+      }
       setNote("");
       setError(limitMessage(reason));
       await load().catch(() => undefined);
-    } finally {
-      setFundingId(null);
     }
   }
 
@@ -981,7 +1002,7 @@ export function ActiveLimitOrders() {
                       className="h-8 rounded-lg border border-[rgba(212,175,106,0.4)] bg-[#141619] px-3 text-xs text-[#D4AF6A] hover:bg-[#22262C] disabled:cursor-not-allowed disabled:opacity-60"
                       onClick={() => void fund(order.id)}
                     >
-                      {fundingId === order.id ? "Funding order…" : "Fund order"}
+                      {fundingId === order.id ? "Funding…" : "Fund order"}
                     </button>
                   ) : null}
                   {!terminal ? (
