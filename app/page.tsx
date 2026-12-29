@@ -127,9 +127,9 @@ function LandingShowcase() {
             <span className="inline-flex items-center rounded-full border border-emerald-400/35 bg-emerald-400/10 px-2.5 py-1 text-xs font-medium text-emerald-300">ERC-191 Verified ✓</span>
             <span className="text-xs text-white/55">Sample receipt</span>
           </div>
-          <div className="mt-3 flex items-center justify-between gap-3">
-            <p className="min-w-0 text-xs tabular-nums text-secondary">45.00 USDT · 0.000 BNB gas · Zero-wallet proof</p>
-            <Link href="/verify" className="shrink-0 text-sm text-[#D4AF6A] transition-colors hover:text-[#f0ddb0]">Try /verify →</Link>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <p className="min-w-0 text-xs tabular-nums text-secondary">Real mainnet receipt · 0.000 BNB gas · Zero-wallet proof</p>
+            <Link href="/verify" className="shrink-0 whitespace-nowrap text-sm text-[#D4AF6A] transition-colors hover:text-[#f0ddb0]">Try /verify →</Link>
           </div>
         </div>
       </div>
