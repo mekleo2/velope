@@ -117,7 +117,17 @@ export default function VerifyPage() {
   return (
     <Shell>
       <div className="grid items-start gap-6 lg:grid-cols-12">
-        <div className="grid gap-6 lg:col-span-7 xl:col-span-6">
+        <aside className="lg:col-span-12 xl:sticky xl:top-24 xl:col-span-3">
+          <section className="rounded-xl border border-line bg-surface p-5">
+            <h2 className="text-base font-medium">Zero-wallet verification</h2>
+            <ul className="mt-3 grid gap-2 text-sm text-secondary">
+              <li><span className="text-fg">Receipt check.</span> Verifies the ERC-191 signature, amounts, and an optional live BSC transaction.</li>
+              <li><span className="text-fg">Mainnet proof.</span> Inspects live settlement status.</li>
+              <li><span className="text-fg">BscScan check.</span> Shows what public explorers see versus your private pocket.</li>
+            </ul>
+          </section>
+        </aside>
+        <div className="grid gap-6 lg:col-span-7 xl:col-span-5">
           <Card title="Check a payment receipt">
             <p className="text-sm text-secondary">No wallet. Paste the JSON or drop the file.</p>
             <div className="grid gap-2 text-sm text-secondary">
@@ -221,12 +231,10 @@ export default function VerifyPage() {
             {error ? <Notice tone="danger">{error}</Notice> : null}
           </Card>
         </div>
-        <div className="grid items-start gap-6 lg:sticky lg:top-24 lg:col-span-5 xl:static xl:contents">
-          <div className="xl:col-span-3">
+        <div className="grid items-start gap-6 lg:col-span-5 xl:col-span-4">
           <ProofCard userAddress={address} />
-          </div>
-          <div className="xl:col-span-3">
           <Card title="Check what BscScan sees">
+            <p className="text-sm text-secondary">See what a public explorer exposes for any BSC address.</p>
             <Field label="BSC address">
               <input className={inputClass} value={exposureAddress} onChange={(event) => setExposureAddress(event.target.value)} placeholder={address ?? "0x…"} />
             </Field>
@@ -247,7 +255,6 @@ export default function VerifyPage() {
             ) : null}
             {exposureError ? <Notice tone="danger">{exposureError}</Notice> : null}
           </Card>
-          </div>
         </div>
       </div>
     </Shell>

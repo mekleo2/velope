@@ -61,7 +61,7 @@ function HashCopy({ value }: { value: string }) {
         });
       }}
     >
-      <span>{shown}</span>
+      <span className="discreet">{shown}</span>
       <span aria-hidden="true">{copied ? "✓" : "⧉"}</span>
       <span className="sr-only">{copied ? "Copied" : "Copy"}</span>
     </button>
@@ -516,6 +516,7 @@ export default function ActivityPage() {
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <p className="capitalize">{row.kind} · <span className="discreet font-mono tabular-nums">{shownAmount(row.amount)} {row.symbol}</span></p>
+                            {row.counterparty ? <p className="discreet mt-1 truncate font-mono text-xs text-muted">{row.counterparty.length > 12 ? `${row.counterparty.slice(0, 6)}…${row.counterparty.slice(-4)}` : row.counterparty}</p> : null}
                             {row.memo ? <p className="discreet mt-1 text-xs text-muted">{row.memo}</p> : null}
                           </div>
                           <div className="flex shrink-0 flex-col items-end gap-1">
@@ -886,7 +887,7 @@ export default function ActivityPage() {
             <dl className="mt-4 grid gap-2 text-sm">
               <div className="flex justify-between gap-3">
                 <dt className="text-secondary">Address</dt>
-                <dd className="font-mono text-xs tabular-nums">{pocketAddress ? `${pocketAddress.slice(0, 6)}..${pocketAddress.slice(-4)}` : "Locked"}</dd>
+                <dd className="discreet font-mono text-xs tabular-nums">{pocketAddress ? `${pocketAddress.slice(0, 6)}..${pocketAddress.slice(-4)}` : "Locked"}</dd>
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-secondary">On this device</dt>
@@ -897,7 +898,7 @@ export default function ActivityPage() {
                 <dd className={`text-right ${!showBackup ? "text-secondary" : backup.tone === "ok" ? "text-ok" : "text-warn"}`}>{showBackup ? backup.text : pocket.mode === "local" ? "Locked" : "Wallet history"}</dd>
               </div>
             </dl>
-            {!lockedLocal ? (
+            {!lockedLocal && tab !== "vault" ? (
               <button type="button" className="mt-4 text-sm text-secondary hover:text-fg" onClick={() => setTab("vault")}>
                 Manage in Vault →
               </button>

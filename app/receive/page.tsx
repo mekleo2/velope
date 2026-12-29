@@ -402,11 +402,24 @@ export default function ReceivePage() {
                 />
                 {rail === "shield" ? (
                   <div className="grid gap-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {wallet.address ? (
-                        <span className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-[#1B1E23] px-2.5 font-mono text-xs">{shortPocket(wallet.address)}</span>
-                      ) : (
-                        <button type="button" className="h-10 rounded-lg border border-white/10 bg-[#1B1E23] px-3 text-sm hover:bg-[#22262C]" onClick={() => window.dispatchEvent(new Event("velope-open-wallet"))}>
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#1B1E23] px-3 py-2.5">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-fg">External wallet</p>
+                        {wallet.address ? (
+                          <p className="mt-1 flex items-center gap-1.5 font-mono text-xs text-secondary">
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ok" />
+                            {shortPocket(wallet.address)}
+                          </p>
+                        ) : (
+                          <p className="mt-0.5 text-xs text-secondary">Not connected — used for direct send & refunds</p>
+                        )}
+                      </div>
+                      {wallet.address ? null : (
+                        <button
+                          type="button"
+                          className="h-9 shrink-0 rounded-lg border border-amber-400/50 bg-amber-400/15 px-3 text-sm font-medium text-amber-200 hover:bg-amber-400/25"
+                          onClick={() => window.dispatchEvent(new Event("velope-open-wallet"))}
+                        >
                           Connect wallet
                         </button>
                       )}
@@ -484,9 +497,9 @@ export default function ReceivePage() {
                   </div>
                 ) : shared ? (
                   <div className="grid gap-2">
-                    <p className="text-xs text-muted">Shared BSC deposit address · routes into {address ? shortPocket(address) : "this pocket"}</p>
+                    <p className="text-xs text-muted">Shared BSC deposit address · routes into <span className="discreet">{address ? shortPocket(address) : "this pocket"}</span></p>
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="min-w-0 break-all font-mono text-sm">{shared.address}</p>
+                      <p className="discreet min-w-0 break-all font-mono text-sm">{shared.address}</p>
                       <div className="flex items-center gap-2">
                         <CopyButton value={shared.address} />
                         <RefreshButton compact onRefresh={loadReceive} />
