@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useAccount, useSignMessage } from "wagmi";
 import { Card, Field, Notice, Primary } from "@/components/ui";
 import { inputClass } from "@/components/kit";
-import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
+import { PassphraseChecklist, PassphraseInput, PassphraseStrength } from "@/components/passphrase-field";
 import { VaultFilePicker, BackupConfirmButton, type VaultBackup } from "@/components/vault-file";
 import { useDiscreet } from "@/components/discreet";
 import { offerVaultFile, vaultDownloadName } from "@/lib/client/pdf";
@@ -417,7 +417,9 @@ function CreatePocketForm({ onDone }: { onDone: () => void }) {
   const [ack, setAck] = useState(false);
   const [error, setError] = useState("");
   const fields = useHiddenPassphrase();
-  const ready = passphraseAccepted(passphrase) && passphrase === again && (!pocket.local.saved || ack);
+  const rulesPass = passphraseAccepted(passphrase);
+  const repeatOk = again.length > 0 && again === passphrase;
+  const canCreate = rulesPass && repeatOk && !pocket.local.busy && (!pocket.local.saved || ack);
 
   async function submit() {
     fields.hide();
@@ -438,7 +440,8 @@ function CreatePocketForm({ onDone }: { onDone: () => void }) {
       className="grid gap-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (ready && !pocket.local.busy) void submit();
+        if (!canCreate) return;
+        void submit();
       }}
     >
       {pocket.local.saved ? (
@@ -451,16 +454,28 @@ function CreatePocketForm({ onDone }: { onDone: () => void }) {
         <input id="pocket-name" name="pocketName" maxLength={24} className={inputClass} value={pocketName} onChange={(event) => setPocketName(event.target.value)} placeholder="Main" />
       </Field>
       <Field label="Passphrase">
-        <PassphraseInput value={passphrase} onChange={setPassphrase} shown={fields.shown} onToggle={() => fields.setShown((value) => !value)} />
-        <PassphraseChecklist value={passphrase} />
+        <PassphraseInput value={passphrase} onChange={setPassphrase} shown={fields.shown} onToggle={() => fields.setShown((value) => !value)} placeholder="Create a strong passphrase" />
+        <PassphraseStrength value={passphrase} />
       </Field>
-      <Field label="Repeat passphrase">
-        <PassphraseInput value={again} onChange={setAgain} shown={fields.shownAgain} onToggle={() => fields.setShownAgain((value) => !value)} />
-        {again.length > 0 && again !== passphrase ? <p className="mt-1 text-sm text-danger">Passphrases do not match.</p> : null}
-      </Field>
-      <Primary disabled={pocket.local.busy || !ready} type="submit">
+      <label className="block text-sm text-secondary">
+        <span className="flex items-center justify-between gap-3">
+          <span>Repeat passphrase</span>
+          {again.length > 0 ? (
+            <span className={`text-xs ${repeatOk ? "text-emerald-300" : "text-amber-300/90"}`}>{repeatOk ? "Matches ✓" : "Doesn't match"}</span>
+          ) : null}
+        </span>
+        <span className="mt-1.5 block">
+          <PassphraseInput value={again} onChange={setAgain} shown={fields.shownAgain} onToggle={() => fields.setShownAgain((value) => !value)} placeholder="Re-enter passphrase" />
+        </span>
+      </label>
+      <button
+        type="submit"
+        disabled={!canCreate}
+        className="inline-flex h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:brightness-100"
+      >
         {pocket.local.busy ? "Creating…" : "Create pocket"}
-      </Primary>
+      </button>
+      <p className="text-center text-xs text-zinc-400">Local AES-GCM vault · Passphrase never leaves your device.</p>
       {error ? <Notice tone="danger">{error}</Notice> : null}
     </form>
   );
@@ -548,7 +563,9 @@ export function PocketOnboarding({ onDone, onView }: { onDone?: () => void; onVi
   }, [onView, panel]);
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-5 sm:p-6">
+    <div className="relative overflow-hidden rounded-2xl border border-white/[0.09] bg-gradient-to-br from-[#17171a] via-[#111114] to-[#0b0b0e] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.38)] sm:p-6">
+      <div className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-[#e7d3a1]/80 to-transparent" />
+      <div className="relative">
       {panel === "unlock" ? (
         <div className="grid gap-3">
           <div>
@@ -566,12 +583,13 @@ export function PocketOnboarding({ onDone, onView }: { onDone?: () => void; onVi
       ) : (
         <div className="grid gap-4">
           <div className="flex gap-1 rounded-lg bg-surface-2 p-1">
-            <button type="button" className={`seg flex-1 ${panel === "create" ? "seg-on" : ""}`} onClick={() => setPicked("create")}>Create pocket</button>
-            <button type="button" className={`seg flex-1 ${panel === "import" ? "seg-on" : ""}`} onClick={() => setPicked("import")}>Import .vpvault</button>
+            <button type="button" className={`seg flex-1 ${panel === "create" ? "border-[rgba(212,175,106,0.4)] bg-white/[0.06] text-fg" : ""}`} onClick={() => setPicked("create")}>Create pocket</button>
+            <button type="button" className={`seg flex-1 ${panel === "import" ? "border-[rgba(212,175,106,0.4)] bg-white/[0.06] text-fg" : ""}`} onClick={() => setPicked("import")}>Import .vpvault</button>
           </div>
           {panel === "import" ? <ImportPocketForm onDone={done} /> : <CreatePocketForm onDone={done} />}
         </div>
       )}
+      </div>
     </div>
   );
 }
