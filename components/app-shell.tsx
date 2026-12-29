@@ -19,7 +19,7 @@ const NAV = [
   { href: "/activity", label: "Activity", icon: ScrollText },
 ] as const;
 
-const FRAME = "mx-auto w-full max-w-[1680px] px-5 sm:px-8";
+const FRAME = "mx-auto w-full max-w-[1280px] px-5 sm:px-8";
 const ICON_BUTTON =
   "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 text-secondary transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -45,7 +45,8 @@ export function Shell({ children, audience = "app" }: { children: React.ReactNod
 function LandingFrame({ children, wide }: { children: React.ReactNode; wide: boolean }) {
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="flex h-14 items-center justify-between gap-3 border-b border-line px-4 sm:px-6">
+      <header className="border-b border-white/[0.06]">
+        <div className={`${FRAME} flex h-14 items-center justify-between gap-3`}>
         <Link href="/" className="flex items-center gap-2.5">
           <VelopeMark size={28} />
           <VelopeWordmark />
@@ -58,6 +59,7 @@ function LandingFrame({ children, wide }: { children: React.ReactNode; wide: boo
           <Link href="/verify" className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-secondary sm:hidden" aria-label="Verify">
             <ShieldCheck size={18} strokeWidth={1.5} />
           </Link>
+        </div>
         </div>
       </header>
       <main className={wide ? "flex-1" : "mx-auto w-full max-w-3xl flex-1 px-4 py-6 sm:px-6"}>{children}</main>
@@ -131,7 +133,7 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
       <footer className="mt-auto hidden border-t border-white/[0.06] md:block">
         <div className={`${FRAME} flex h-10 items-center justify-between text-xs text-muted`}>
           <span>BSC · 56</span>
-          <span>Client-side encrypted pocket</span>
+          <span>Private by default · Provable on demand</span>
         </div>
       </footer>
       <nav className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-stretch border-t border-white/[0.06] bg-[#090A0B]/90 backdrop-blur-md md:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }} aria-label="Wallet">
@@ -180,7 +182,7 @@ function CafeToggle() {
     <span className="group relative">
       <button
         type="button"
-        className={`${ICON_BUTTON} ${on ? "border-[rgba(212,175,106,0.45)] bg-[rgba(212,175,106,0.12)] text-[#D4AF6A]" : ""}`}
+        className={`${ICON_BUTTON} ${on ? "border-amber-400/40 bg-amber-400/15 text-amber-300" : ""}`}
         onClick={toggle}
         aria-pressed={on}
         aria-label={on ? "Café mode on" : "Café mode"}

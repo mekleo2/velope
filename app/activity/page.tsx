@@ -471,8 +471,8 @@ export default function ActivityPage() {
 
   return (
     <Shell>
-      <div className="grid items-start gap-6">
-        <div className="grid gap-4">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+        <div className="grid gap-4 lg:col-span-8">
           {lockedLocal ? (
             <UnlockPocketCard title="Pocket is locked" detail="Unlock to view transactions, cash links, and contacts saved on this device." />
           ) : (
@@ -504,7 +504,7 @@ export default function ActivityPage() {
                 ) : hydrated && rows.length === 0 ? (
                   <p className="text-sm text-secondary">No local activity yet.</p>
                 ) : null}
-                <ul className="grid gap-2">
+                <ul className="thin-scroll grid max-h-[620px] gap-2 overflow-y-auto pr-1">
                   {rows.map((row) => {
                     const tone = statusTone(row.status);
                     const actions = activityProof(row);
@@ -539,6 +539,8 @@ export default function ActivityPage() {
                 <p className="text-sm text-secondary">Unclaimed links stay on this device. The claim URL stays hidden until you reveal it.</p>
                 {!hydrated ? <p className="text-sm text-secondary">Loading cash links...</p> : null}
                 {hydrated && cashItems.length === 0 ? <p className="text-sm text-secondary">No cash links yet.</p> : null}
+                {activeCash.length || historyCash.length ? (
+                <div className="thin-scroll grid max-h-[620px] gap-5 overflow-y-auto pr-1">
                 {activeCash.length ? (
                   <div className="grid gap-2">
                     <h3 className="text-sm font-medium">Active (unclaimed)</h3>
@@ -615,6 +617,8 @@ export default function ActivityPage() {
                     </ul>
                   </div>
                 ) : null}
+                </div>
+                ) : null}
               </div>
             ) : null}
             {tab === "contacts" ? (
@@ -635,6 +639,7 @@ export default function ActivityPage() {
                 <Field label="Note">
                   <input className={`${inputClass} discreet`} value={contactNote} onChange={(event) => setContactNote(event.target.value)} />
                 </Field>
+                <div className="w-fit">
                 <Primary type="button" onClick={async () => {
                   if (!label || !contactAddress) return;
                   const record = { id: crypto.randomUUID(), label, address: contactAddress, chain: contactChain, note: contactNote };
@@ -653,6 +658,7 @@ export default function ActivityPage() {
                 }}>
                   Save contact
                 </Primary>
+                </div>
                 <ul className="grid gap-2 text-sm">
                   {contacts.map((contact) => (
                     <li key={contact.id} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#1B1E23] px-3 py-2">
@@ -868,7 +874,7 @@ export default function ActivityPage() {
           )}
           {error && !lockedLocal ? <Notice tone="danger">{error}</Notice> : null}
         </div>
-        <aside className="grid gap-4 lg:grid-cols-2">
+        <aside className="grid gap-6 lg:sticky lg:top-24 lg:col-span-4">
           <PocketBalances />
           <section className="rounded-xl border border-line bg-surface p-5">
             <h2 className="text-base font-medium">Pocket security</h2>

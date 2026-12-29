@@ -220,6 +220,9 @@ export default function VerifyPage() {
             {sampleNote ? <Notice>{sampleNote}</Notice> : null}
             {error ? <Notice tone="danger">{error}</Notice> : null}
           </Card>
+        </div>
+        <div className="grid gap-6 lg:col-span-5 lg:sticky lg:top-24">
+          <ProofCard userAddress={address} />
           <Card title="Check what BscScan sees">
             <Field label="BSC address">
               <input className={inputClass} value={exposureAddress} onChange={(event) => setExposureAddress(event.target.value)} placeholder={address ?? "0x…"} />
@@ -241,9 +244,6 @@ export default function VerifyPage() {
             ) : null}
             {exposureError ? <Notice tone="danger">{exposureError}</Notice> : null}
           </Card>
-        </div>
-        <div className="lg:col-span-5">
-          <ProofCard userAddress={address} />
         </div>
       </div>
     </Shell>

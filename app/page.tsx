@@ -22,8 +22,9 @@ export default function HomePage() {
       {pocket.local.ready && pocket.local.unlocked ? (
         <p className="px-6 py-16 text-sm text-secondary">Opening your pocket…</p>
       ) : (
-        <div className="mx-auto grid min-h-[calc(100vh-56px)] w-full max-w-[1280px] items-center gap-10 px-4 py-10 sm:px-6 lg:grid-cols-2 lg:px-8">
+        <div className="mx-auto grid min-h-[calc(100vh-56px)] w-full max-w-[1280px] items-center gap-10 px-5 py-10 sm:px-8 lg:grid-cols-2">
           <div className="max-w-xl">
+            <p className="mb-4 text-sm tracking-wide text-[#c4b49a]">Private by default · Provable on demand</p>
             <h1 className="display text-4xl leading-[1.05] text-fg sm:text-5xl lg:text-6xl">
               Your private spending pocket on BNB Smart Chain.
             </h1>
@@ -61,7 +62,7 @@ function MetalPocketCard({ preview }: { preview: boolean }) {
             </span>
           </div>
           <div className="mt-auto">
-            <p className="discreet font-mono text-3xl tracking-tight">{preview ? "2,480.00" : "••••••"}</p>
+            <p className="font-mono text-3xl tracking-tight tabular-nums">{preview ? "2,480.00" : "••••••"}</p>
             <p className="mt-1 text-sm text-secondary">USDT · private balance</p>
           </div>
         </div>
