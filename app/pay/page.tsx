@@ -14,7 +14,7 @@ import { QrFrame } from "@/components/qr-frame";
 import { PocketBalances } from "@/components/balances";
 import { CreditBanner, usePocketBalances } from "@/components/balance-store";
 import { UnlockPocketCard, useActivePocket } from "@/components/pocket-mode";
-import { useDiscreet } from "@/components/discreet";
+import { useDiscreet, CafeMask, CAFE_AMOUNT } from "@/components/discreet";
 import { Field, Notice, PercentInput, Primary, Segmented, Shell, Card, inputClass } from "@/components/kit";
 import { bscAsset, RecipientChainSelect } from "@/components/one-click-networks";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
@@ -192,10 +192,10 @@ function InvoiceScreen({ invoice }: { invoice: InvoicePayload }) {
       <Card title="Private invoice">
         {qr ? (
           <QrFrame svg={qr}>
-            <p className="discreet text-2xl">{amount || "Open amount"} {symbol}</p>
+            <p className="text-2xl"><CafeMask>{amount || "Open amount"} {symbol}</CafeMask></p>
             <p className="text-sm text-muted">{symbol} · {network}</p>
-            {invoice.memo ? <p className="discreet max-w-md text-sm text-muted">{invoice.memo}</p> : null}
-            <p className="max-w-md break-all font-mono text-sm">{invoice.address}</p>
+            {invoice.memo ? <p className="max-w-md text-sm text-muted"><CafeMask kind="secret">{invoice.memo}</CafeMask></p> : null}
+            <p className="max-w-md font-mono text-sm"><CafeMask kind="address">{invoice.address}</CafeMask></p>
             <CopyButton value={invoice.address} />
           </QrFrame>
         ) : null}
@@ -974,7 +974,7 @@ function PayoutScreen() {
                     {fromReady ? null : <option value="">Choose</option>}
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
-                        {row.symbol} · {hideBalances ? "••••••" : formatDisplay(row.raw, row.decimals)}
+                        {row.symbol} · {hideBalances ? CAFE_AMOUNT : formatDisplay(row.raw, row.decimals)}
                       </option>
                     ))}
                   </select>
@@ -1081,7 +1081,7 @@ function PayoutScreen() {
                                   <label key={index} className="text-xs text-muted">
                                     {index + 1}
                                     <PercentInput value={String(weight)} onChange={(next) => setWeights((current) => current.map((item, itemIndex) => (itemIndex === index ? Number(next) : item)))} />
-                                    <span className="mt-1 block discreet">{preview ? `≈ ${preview} ${exact ? dest?.symbol ?? "" : from?.symbol ?? ""}` : "—"}</span>
+                                    <span className="mt-1 block"><CafeMask>{preview ? `≈ ${preview} ${exact ? dest?.symbol ?? "" : from?.symbol ?? ""}` : "—"}</CafeMask></span>
                                   </label>
                                 );
                               })}
@@ -1132,7 +1132,7 @@ function PayoutScreen() {
                     {fromReady ? null : <option value="">Choose</option>}
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
-                        {row.symbol} · {hideBalances ? "••••••" : formatDisplay(row.raw, row.decimals)}
+                        {row.symbol} · {hideBalances ? CAFE_AMOUNT : formatDisplay(row.raw, row.decimals)}
                       </option>
                     ))}
                   </select>
@@ -1228,7 +1228,7 @@ function PayoutScreen() {
                     {fromReady ? null : <option value="">Choose</option>}
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
-                        {row.symbol} · {hideBalances ? "••••••" : formatDisplay(row.raw, row.decimals)}
+                        {row.symbol} · {hideBalances ? CAFE_AMOUNT : formatDisplay(row.raw, row.decimals)}
                       </option>
                     ))}
                   </select>
@@ -1260,11 +1260,11 @@ function PayoutScreen() {
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-secondary">Amount</dt>
-                <dd className="discreet font-mono tabular-nums">{summaryAmount || "—"}</dd>
+                <dd className="font-mono tabular-nums"><CafeMask>{summaryAmount || "—"}</CafeMask></dd>
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-secondary">Recipient</dt>
-                <dd className="text-right font-mono text-xs">{payTab === "cash" ? "Claim link" : payTab === "batch" ? `${rows.length} recipient${rows.length === 1 ? "" : "s"}` : shortPay(rows[0]?.address ?? "")}</dd>
+                <dd className="text-right font-mono text-xs">{payTab === "cash" ? "Claim link" : payTab === "batch" ? `${rows.length} recipient${rows.length === 1 ? "" : "s"}` : <CafeMask kind="address">{shortPay(rows[0]?.address ?? "")}</CafeMask>}</dd>
               </div>
             </dl>
             <div className="mt-4 flex flex-wrap gap-2">
@@ -1285,7 +1285,7 @@ function PayoutScreen() {
                 {activeLinks.map(({ row, phase }) => (
                   <li key={row.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3 text-sm">
                     <div className="flex items-start justify-between gap-3">
-                      <p className="discreet font-mono tabular-nums">{humanActivityAmount(row.amount)} {row.symbol}</p>
+                      <p className="font-mono tabular-nums"><CafeMask>{humanActivityAmount(row.amount)} {row.symbol}</CafeMask></p>
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         <span className={`tag ${phase === "ready" ? "text-ok" : "text-muted"}`}>{cashPhaseLabel(phase)}</span>
                         <span className="font-mono text-[11px] tabular-nums text-muted">{new Date(row.createdAt).toLocaleString()}</span>

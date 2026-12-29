@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { FileJson } from "lucide-react";
 import { useAccount } from "wagmi";
+import { CafeMask } from "@/components/discreet";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { ProofCard } from "@/components/proof-card";
 import { apiPost, messageFrom } from "@/lib/client/api";
@@ -248,7 +249,7 @@ export default function VerifyPage() {
             </div>
             {exposure ? (
               <div className="text-sm">
-                <p className="discreet">{formatBnb(exposure.balanceBnb)} BNB · {exposure.nonce.toLocaleString("en-US")} public transactions</p>
+                <p><CafeMask>{formatBnb(exposure.balanceBnb)} BNB</CafeMask> · {exposure.nonce.toLocaleString("en-US")} public transactions</p>
                 <a className="text-accent" href={exposure.explorerUrl} target="_blank" rel="noreferrer">View on BscScan</a>
                 <p className="mt-2"><Link href="/pay">Pay from Velope instead.</Link></p>
               </div>

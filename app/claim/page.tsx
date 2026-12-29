@@ -6,6 +6,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { Card, Field, Notice, Primary, Shell, inputClass } from "@/components/kit";
 import { apiPost, messageFrom } from "@/lib/client/api";
 import { sweepNativeBnb } from "@/lib/client/cashLink";
+import { CafeMask } from "@/components/discreet";
 import { formatDisplay } from "@/lib/client/pocket";
 import { formatWalletError } from "@/lib/client/wallet-error";
 
@@ -120,7 +121,7 @@ export default function ClaimPage() {
         {sweptHere ? (
           <p className="rounded-lg border border-emerald-400/40 bg-emerald-400/10 px-3 py-2 text-sm text-ok">Claimed — swept to {shortSwept}</p>
         ) : balance !== null ? (
-          <p className="discreet text-sm">{empty ? EMPTY_COPY : `${formatDisplay(balance, 18)} BNB`}</p>
+          <p className="text-sm">{empty ? EMPTY_COPY : <CafeMask>{formatDisplay(balance, 18)} BNB</CafeMask>}</p>
         ) : null}
         {!empty && !sweptHere ? (
           <>

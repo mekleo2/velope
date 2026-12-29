@@ -59,11 +59,6 @@
   .font-mono { font-variant-numeric: tabular-nums; }
 }
 
-body[data-discreet="on"] .discreet:not(input):not(textarea):not(select) {
-  filter: blur(8px);
-  user-select: none;
-}
-
 @utility display {
   font-family: var(--font-display);
   font-weight: 400;

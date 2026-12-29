@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { copyText } from "@/components/feedback";
+import { CafeMask } from "@/components/discreet";
 import { orderedBscTokens } from "@/components/one-click-networks";
 import type { TokenInfo } from "@/lib/types";
 
@@ -146,7 +147,7 @@ export function RequestAmount({
         </button>
       </div>
       <input
-        className="h-10 w-full rounded-lg border border-line bg-surface-2 px-3 text-sm discreet"
+        className="h-10 w-full rounded-lg border border-line bg-surface-2 px-3 text-sm"
         placeholder="Note / reference, optional"
         autoComplete="off"
         aria-label="Payment note"
@@ -157,7 +158,7 @@ export function RequestAmount({
       {valid ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="tag">Velope payment QR</span>
-          <p className="discreet text-sm text-secondary">Requesting {amount.trim()} {symbol} · BSC</p>
+          <p className="text-sm text-secondary">Requesting <CafeMask>{amount.trim()} {symbol}</CafeMask> · BSC</p>
           <button
             type="button"
             className={`inline-flex h-10 items-center rounded-lg border px-3 text-sm ${copied ? "border-ok text-ok" : "border-line"}`}

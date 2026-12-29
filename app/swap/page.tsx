@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LimitOrderForm, LimitOrderProvider, ActiveLimitOrders, LIMIT_ORDERS_ENABLED } from "@/components/limit-orders";
 import { useActivePocket } from "@/components/pocket-mode";
-import { useDiscreet } from "@/components/discreet";
+import { useDiscreet, CafeMask, CAFE_AMOUNT } from "@/components/discreet";
 import { QuotePreview } from "@/components/quote-preview";
 import { TokenCombobox } from "@/components/token-combobox";
 import { PocketBalances } from "@/components/balances";
@@ -268,7 +268,7 @@ export default function SwapPage() {
                   <option value="">Choose</option>
                   {balances.map((row) => (
                     <option key={row.assetId} value={row.assetId}>
-                      {row.symbol} · {hideBalances ? "••••••" : formatDisplay(row.raw, row.decimals)}
+                      {row.symbol} · {hideBalances ? CAFE_AMOUNT : formatDisplay(row.raw, row.decimals)}
                     </option>
                   ))}
                 </select>
@@ -331,7 +331,7 @@ export default function SwapPage() {
                             setTranches([]);
                             setWeights((current) => current.map((item, itemIndex) => itemIndex === index ? Number(next) : item));
                           }} />
-                          <span className="mt-1 block discreet">{previews[index] ? `≈ ${previews[index]} ${sourceBalance?.symbol ?? ""}` : "—"}</span>
+                          <span className="mt-1 block"><CafeMask>{previews[index] ? `≈ ${previews[index]} ${sourceBalance?.symbol ?? ""}` : "—"}</CafeMask></span>
                         </label>
                       ))}
                     </div>
@@ -366,7 +366,7 @@ export default function SwapPage() {
               <li>Refunds stay in the pocket.</li>
               <li className="text-ok">0 BSC gas.</li>
             </ul>
-            {sourceBalance ? <p className="mt-4 font-mono text-sm tabular-nums">{hideBalances ? "••••••" : formatDisplay(sourceBalance.raw, sourceBalance.decimals)} {sourceBalance.symbol} available</p> : null}
+            {sourceBalance ? <p className="mt-4 font-mono text-sm tabular-nums"><CafeMask>{formatDisplay(sourceBalance.raw, sourceBalance.decimals)}</CafeMask> {sourceBalance.symbol} available</p> : null}
           </section>
         )}
       </aside>

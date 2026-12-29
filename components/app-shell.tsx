@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Coffee, Lock, LockOpen, ScrollText, ShieldCheck, Smartphone } from "lucide-react";
 import { VelopeMark, VelopeWordmark } from "@/components/brand";
-import { useDiscreet } from "@/components/discreet";
+import { useDiscreet, CafeMask } from "@/components/discreet";
 import { HandoffModal } from "@/components/handoff-modal";
 import { useActivePocket } from "@/components/pocket-mode";
 import { ScanQrButton } from "@/components/scan-qr-button";
@@ -218,7 +218,6 @@ function PocketPill({
   onRetry: () => void;
 }) {
   const short = unlocked && address ? shortAddress(address) : "";
-  const discreet = useDiscreet().on;
   const nameLabel = unlocked && address ? `• ${name || "Pocket"}` : busy ? "Unlocking…" : "Locked";
   return (
     <div className={`flex h-9 shrink-0 items-center gap-1 rounded-full border py-1 pl-2 pr-1 ${backupNote ? "border-[rgba(245,158,11,0.45)]" : "border-white/10"} bg-white/[0.03]`} title={backupNote || undefined}>
@@ -226,11 +225,11 @@ function PocketPill({
       <span className="hidden max-w-[11rem] truncate font-mono text-xs tabular-nums text-secondary md:inline">
         {backupNote ? (
           <Link href="/activity" className="text-warn" title={backupNote}>
-            {nameLabel}{short ? <> <span className={discreet ? "discreet" : ""}>{short}</span></> : null}
+            {nameLabel}{short ? <> <CafeMask kind="address">{short}</CafeMask></> : null}
           </Link>
         ) : (
           <>
-            {nameLabel}{short ? <> <span className="discreet">{short}</span></> : null}
+            {nameLabel}{short ? <> <CafeMask kind="address">{short}</CafeMask></> : null}
           </>
         )}
       </span>

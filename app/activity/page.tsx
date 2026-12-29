@@ -8,7 +8,7 @@ import { CashLinkActions } from "@/components/cash-link-actions";
 import { CreditBanner, usePocketBalances } from "@/components/balance-store";
 import { UnlockPocketCard, useActivePocket } from "@/components/pocket-mode";
 import { PassphraseChecklist, PassphraseInput } from "@/components/passphrase-field";
-import { useDiscreet } from "@/components/discreet";
+import { useDiscreet, CafeMask } from "@/components/discreet";
 import { ProofCard } from "@/components/proof-card";
 import { VaultFilePicker, type VaultBackup } from "@/components/vault-file";
 import { PocketBalances } from "@/components/balances";
@@ -61,7 +61,7 @@ function HashCopy({ value }: { value: string }) {
         });
       }}
     >
-      <span className="discreet">{shown}</span>
+      <CafeMask kind="secret">{shown}</CafeMask>
       <span aria-hidden="true">{copied ? "✓" : "⧉"}</span>
       <span className="sr-only">{copied ? "Copied" : "Copy"}</span>
     </button>
@@ -515,9 +515,9 @@ export default function ActivityPage() {
                       <li key={row.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3 text-sm">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <p className="capitalize">{row.kind} · <span className="discreet font-mono tabular-nums">{shownAmount(row.amount)} {row.symbol}</span></p>
-                            {row.counterparty ? <p className="discreet mt-1 truncate font-mono text-xs text-muted">{row.counterparty.length > 12 ? `${row.counterparty.slice(0, 6)}…${row.counterparty.slice(-4)}` : row.counterparty}</p> : null}
-                            {row.memo ? <p className="discreet mt-1 text-xs text-muted">{row.memo}</p> : null}
+                            <p className="capitalize">{row.kind} · <CafeMask className="font-mono tabular-nums">{shownAmount(row.amount)} {row.symbol}</CafeMask></p>
+                            {row.counterparty ? <p className="mt-1 truncate font-mono text-xs text-muted"><CafeMask kind="address">{row.counterparty.length > 12 ? `${row.counterparty.slice(0, 6)}…${row.counterparty.slice(-4)}` : row.counterparty}</CafeMask></p> : null}
+                            {row.memo ? <p className="mt-1 text-xs text-muted"><CafeMask kind="secret">{row.memo}</CafeMask></p> : null}
                           </div>
                           <div className="flex shrink-0 flex-col items-end gap-1">
                             <span className={tone.className}>{tone.label}</span>
@@ -554,7 +554,7 @@ export default function ActivityPage() {
                         return (
                           <li key={record.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3 text-sm">
                             <div className="flex items-start justify-between gap-3">
-                              <p className="discreet font-mono tabular-nums">{shownAmount(record.amount)} {record.symbol}</p>
+                              <p className="font-mono tabular-nums"><CafeMask>{shownAmount(record.amount)} {record.symbol}</CafeMask></p>
                               <div className="flex shrink-0 flex-col items-end gap-1">
                                 <span className={`tag ${phase === "ready" ? "text-ok" : "text-muted"}`}>{cashPhaseLabel(phase)}</span>
                                 <span className="font-mono text-[11px] tabular-nums text-muted">{new Date(record.createdAt).toLocaleString()}</span>
@@ -596,7 +596,7 @@ export default function ActivityPage() {
                         return (
                           <li key={record.id} className="rounded-xl border border-white/10 bg-[#1B1E23] p-3 text-sm">
                             <div className="flex items-start justify-between gap-3">
-                              <p className="discreet font-mono tabular-nums">{shownAmount(record.amount)} {record.symbol}</p>
+                              <p className="font-mono tabular-nums"><CafeMask>{shownAmount(record.amount)} {record.symbol}</CafeMask></p>
                               <div className="flex shrink-0 flex-col items-end gap-1">
                                 <span className={`tag ${tone}`}>{cashPhaseLabel(phase)}</span>
                                 <span className="font-mono text-[11px] tabular-nums text-muted">{new Date(record.createdAt).toLocaleString()}</span>
@@ -667,7 +667,10 @@ export default function ActivityPage() {
                   {contacts.map((contact) => (
                     <li key={contact.id} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#1B1E23] px-3 py-2">
                       <span>{contact.label}</span>
-                      <span className="text-xs text-muted">{PAYOUT_CHAINS.find((chain) => chain.id === contact.chain)?.label ?? contact.chain.toUpperCase()}</span>
+                      <span className="flex min-w-0 items-center justify-end gap-2 text-xs text-muted">
+                        <CafeMask kind="address">{contact.address.length > 12 ? `${contact.address.slice(0, 6)}…${contact.address.slice(-4)}` : contact.address}</CafeMask>
+                        <span>{PAYOUT_CHAINS.find((chain) => chain.id === contact.chain)?.label ?? contact.chain.toUpperCase()}</span>
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -887,7 +890,7 @@ export default function ActivityPage() {
             <dl className="mt-4 grid gap-2 text-sm">
               <div className="flex justify-between gap-3">
                 <dt className="text-secondary">Address</dt>
-                <dd className="discreet font-mono text-xs tabular-nums">{pocketAddress ? `${pocketAddress.slice(0, 6)}..${pocketAddress.slice(-4)}` : "Locked"}</dd>
+                <dd className="font-mono text-xs tabular-nums">{pocketAddress ? <CafeMask kind="address">{`${pocketAddress.slice(0, 6)}..${pocketAddress.slice(-4)}`}</CafeMask> : "Locked"}</dd>
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-secondary">On this device</dt>

@@ -5,6 +5,7 @@ import { useAccount, useSendTransaction, useWriteContract } from "wagmi";
 import { bsc as bscChain } from "wagmi/chains";
 import { CopyButton, RefreshButton, copyText } from "@/components/feedback";
 import { LocalBackupPanel, useActivePocket } from "@/components/pocket-mode";
+import { CafeMask } from "@/components/discreet";
 import { PocketBalances } from "@/components/balances";
 import { usePocketBalances } from "@/components/balance-store";
 import { RequestAmount } from "@/components/request-amount";
@@ -497,9 +498,9 @@ export default function ReceivePage() {
                   </div>
                 ) : shared ? (
                   <div className="grid gap-2">
-                    <p className="text-xs text-muted">Shared BSC deposit address · routes into <span className="discreet">{address ? shortPocket(address) : "this pocket"}</span></p>
+                    <p className="text-xs text-muted">Shared BSC deposit address · routes into {address ? <CafeMask kind="address">{shortPocket(address)}</CafeMask> : "this pocket"}</p>
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="discreet min-w-0 break-all font-mono text-sm">{shared.address}</p>
+                      <p className="min-w-0 font-mono text-sm"><CafeMask kind="address"><span className="break-all">{shared.address}</span></CafeMask></p>
                       <div className="flex items-center gap-2">
                         <CopyButton value={shared.address} />
                         <RefreshButton compact onRefresh={loadReceive} />
@@ -556,7 +557,7 @@ export default function ReceivePage() {
             <section className="rounded-xl border border-line bg-surface p-5">
               <div className="mb-4 flex flex-wrap items-center gap-2">
                 <span className="tag">Velope payment QR</span>
-                {requestLabel ? <p className="discreet text-sm text-secondary">Requesting {requestLabel} · BSC</p> : null}
+                {requestLabel ? <p className="text-sm text-secondary">Requesting <CafeMask>{requestLabel}</CafeMask> · BSC</p> : null}
               </div>
               {needsBackup ? (
                 <p className="text-sm text-secondary">Confirm your .vpvault backup above to reveal your receive QR.</p>

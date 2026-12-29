@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { CafeMask } from "@/components/discreet";
 import { TokenCombobox } from "@/components/token-combobox";
 import { Field, Notice, Primary, inputClass } from "@/components/kit";
 import { useActivePocket } from "@/components/pocket-mode";
@@ -1030,7 +1031,7 @@ export function LimitOrderForm() {
       <Field label="Deadline in days">
         <input id="limit-days" name="days" className={inputClass} value={days} onChange={(event) => setDays(event.target.value)} />
       </Field>
-      {preview ? <p className="discreet text-sm text-secondary">{preview}</p> : null}
+      {preview ? <p className="text-sm text-secondary"><CafeMask>{preview}</CafeMask></p> : null}
       {shortfall ? <Notice tone="danger">{shortfall}</Notice> : null}
       <Primary disabled={!address || busy || !baseId || !quoteId || baseId === quoteId || !positiveDecimal(quantity)} onClick={() => void place()}>Sign limit order</Primary>
       {note ? <Notice tone="ok">{note}</Notice> : null}
@@ -1098,10 +1099,10 @@ export function ActiveLimitOrders() {
                 <strong>{order.side === "BUY" ? "Buy" : "Sell"} · {order.fillStatus}</strong>
                 <span className={pill.className}>{pill.label}</span>
               </div>
-              <p className="discreet mt-2 font-mono text-xs tabular-nums">
-                {formatDisplay(order.quantity, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? "base"} at {order.price} {quoteToken?.symbol ?? "quote"}
+              <p className="mt-2 font-mono text-xs tabular-nums">
+                <CafeMask>{formatDisplay(order.quantity, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? "base"} at {order.price} {quoteToken?.symbol ?? "quote"}</CafeMask>
               </p>
-              <p className="discreet mt-1 text-xs tabular-nums text-muted">Filled {formatDisplay(order.filled, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""} · remaining {formatDisplay(remaining, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""}</p>
+              <p className="mt-1 text-xs tabular-nums text-muted"><CafeMask>Filled {formatDisplay(order.filled, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""} · remaining {formatDisplay(remaining, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""}</CafeMask></p>
               <p className="text-xs text-muted">{when}</p>
               {!terminal || awaiting ? (
                 <div className="mt-2 flex flex-wrap gap-2">

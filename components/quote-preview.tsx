@@ -2,17 +2,19 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
+import { CafeMask } from "@/components/discreet";
 import { Primary } from "@/components/kit";
 import { CashLinkActions } from "@/components/cash-link-actions";
 import { formatPretty, formatUnits, quoteSpend } from "@/lib/client/pocket";
 import { feeSummary } from "@/lib/client/suite";
 import type { QuoteEnvelope } from "@/lib/types";
 
-function Kv({ label, children, mono = false }: { label: string; children: ReactNode; mono?: boolean }) {
+function Kv({ label, children, mono = false, mask = false }: { label: string; children: ReactNode; mono?: boolean; mask?: boolean }) {
+  const body = mono || mask ? <CafeMask>{children}</CafeMask> : children;
   return (
     <div className="flex items-start justify-between gap-4">
       <dt className="shrink-0 text-secondary">{label}</dt>
-      <dd className={`min-w-0 break-words text-right ${mono ? "discreet font-mono tabular-nums" : ""}`}>{children}</dd>
+      <dd className={`min-w-0 break-words text-right ${mono ? "font-mono tabular-nums" : ""}`}>{body}</dd>
     </div>
   );
 }
@@ -176,7 +178,7 @@ export function QuotePreview({
             </>
           ) : (
             <>
-              {line ? <p className="discreet mt-2 font-mono text-sm tabular-nums">{line}</p> : null}
+              {line ? <p className="mt-2 font-mono text-sm tabular-nums"><CafeMask>{line}</CafeMask></p> : null}
               {sent?.detail ? <p className="mt-2 text-sm text-secondary">{sent.detail}</p> : null}
             </>
           )}
@@ -239,12 +241,12 @@ export function QuotePreview({
               <Kv label="Total estimated receive" mono>
                 <Amount>{batch.receive}</Amount>
               </Kv>
-              <Kv label="Total fees">
+              <Kv label="Total fees" mask>
                 <FeeReadout text={batch.fees} />
               </Kv>
             </dl>
             <ul className="grid gap-1 font-mono text-xs">
-              {batch.lines.map((line) => <li key={line} className="break-all">{line}</li>)}
+              {batch.lines.map((line) => <li key={line} className="break-all"><CafeMask kind="secret">{line}</CafeMask></li>)}
             </ul>
             <p className="text-secondary">Signing executes each recipient sequentially and stops cleanly if any row fails.</p>
           </div>
@@ -261,7 +263,7 @@ export function QuotePreview({
                 <Amount>{minimum} {toSymbol}</Amount>
               </Kv>
             ) : null}
-            <Kv label="Fees">
+            <Kv label="Fees" mask>
               <FeeReadout text={feeSummary(quote, { fromSymbol, toSymbol, fromDecimals, toDecimals })} />
             </Kv>
             <Kv label="Refunds">Return to pocket</Kv>

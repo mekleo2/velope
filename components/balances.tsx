@@ -5,6 +5,7 @@ import { Notice } from "@/components/ui";
 import { RefreshButton } from "@/components/feedback";
 import { useActivePocket } from "@/components/pocket-mode";
 import { usePocketBalances } from "@/components/balance-store";
+import { CafeMask } from "@/components/discreet";
 import { formatDisplay, ACTIVITY_REFRESH } from "@/lib/client/pocket";
 
 export function PocketBalances() {
@@ -26,14 +27,14 @@ export function PocketBalances() {
   }
 
   const lines = balances.length
-    ? balances.map((row) => ({ symbol: row.symbol, amount: formatDisplay(row.raw, row.decimals), key: row.assetId }))
+    ? balances.map((row) => ({ symbol: row.symbol, amount: formatDisplay(row.raw, row.decimals), key: row.assetId, mask: true }))
     : opening
-      ? [{ symbol: "Balance", amount: "Opening the pocket session…", key: "opening" }]
+      ? [{ symbol: "Balance", amount: "Opening the pocket session…", key: "opening", mask: false }]
       : ready
-        ? [{ symbol: "Balance", amount: "No confidential balance yet.", key: "empty" }]
+        ? [{ symbol: "Balance", amount: "No confidential balance yet.", key: "empty", mask: false }]
         : error
           ? []
-          : [{ symbol: "Balance", amount: "Loading balances…", key: "loading" }];
+          : [{ symbol: "Balance", amount: "Loading balances…", key: "loading", mask: false }];
 
   return (
     <div className="rounded-xl border border-line bg-surface p-5">
@@ -53,7 +54,7 @@ export function PocketBalances() {
         {lines.map((line) => (
           <li key={line.key} className="flex items-center justify-between gap-3 py-2.5 text-sm">
             <span className="text-secondary">{line.symbol}</span>
-            <span className="discreet font-mono tabular-nums">{line.amount}</span>
+            <span className="font-mono tabular-nums">{line.mask ? <CafeMask>{line.amount}</CafeMask> : line.amount}</span>
           </li>
         ))}
       </ul>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Card, Field, Notice, Primary, Segmented, inputClass } from "@/components/kit";
+import { CafeMask } from "@/components/discreet";
 import { copyText } from "@/components/feedback";
 import { apiPost, messageFrom } from "@/lib/client/api";
 import { encodeProofLink } from "@/lib/client/proofLink";
@@ -61,16 +62,16 @@ function ProofColumn({ proof, title }: { proof: ChainProof; title: string }) {
   return (
     <div className="rounded-xl border border-line bg-bg p-3 text-sm">
       <h3 className="text-muted">{title}</h3>
-      <p className="mt-2 break-all font-mono text-xs">{proof.txHash}</p>
-      <p className="mt-2 min-w-0 break-all font-mono text-xs">Public sender {proof.publicSender}</p>
+      <p className="mt-2 break-all font-mono text-xs"><CafeMask kind="secret">{proof.txHash}</CafeMask></p>
+      <p className="mt-2 min-w-0 break-all font-mono text-xs">Public sender <CafeMask kind="address">{proof.publicSender}</CafeMask></p>
       {match === null ? (
         <p className="text-muted">Connected wallet: Not connected (Judge Mode)</p>
       ) : (
         <p className={match ? "text-danger" : "text-ok"}>Matches connected wallet: {match ? "Yes" : "No"}</p>
       )}
-      <p className="min-w-0 break-all">Recipient {proof.recipient ?? "not decoded"}</p>
+      <p className="min-w-0 break-all">Recipient {proof.recipient ? <CafeMask kind="address">{proof.recipient}</CafeMask> : "not decoded"}</p>
       {proof.settlementContract ? <p className="min-w-0 break-all">Settlement contract {proof.settlementContract}</p> : null}
-      <p className="discreet">{amountLabel(proof)}</p>
+      <p><CafeMask>{amountLabel(proof)}</CafeMask></p>
       <p>{blockLabel(proof.blockNumber)}</p>
       <p>{proof.timestamp ? new Date(proof.timestamp).toLocaleString() : "Timestamp unavailable"}</p>
       <a className="mt-2 inline-block text-accent" href={proof.explorerUrl} target="_blank" rel="noreferrer">
@@ -120,11 +121,13 @@ function PrivateSettlement({ record, onClose }: { record: ActivityRecord; onClos
         <span className="text-secondary">From → To · </span>
         <span className="font-medium">{pair.from}{pair.to ? ` → ${pair.to}` : ""}</span>
       </p>
-      <p className="discreet font-mono text-sm tabular-nums">
+      <p className="font-mono text-sm tabular-nums">
+        <CafeMask>
         {fromAmount ? `${fromAmount} ${pair.from}` : record.amount}
         {toAmount ? ` → ${toAmount} ${pair.to}` : ""}
+        </CafeMask>
       </p>
-      {limit.price ? <p className="text-sm text-secondary">Limit fill price {limit.price}</p> : rate ? <p className="text-sm text-secondary">Effective rate 1 {pair.from} ≈ {rate} {pair.to}</p> : null}
+      {limit.price ? <p className="text-sm text-secondary">Limit fill price <CafeMask>{limit.price}</CafeMask></p> : rate ? <p className="text-sm text-secondary">Effective rate <CafeMask>1 {pair.from} ≈ {rate} {pair.to}</CafeMask></p> : null}
       <p className="text-sm text-secondary">{new Date(record.createdAt).toLocaleString()}</p>
       <p className="text-sm">Status <span className="text-ok">Settled</span></p>
       {correlation ? <p className="break-all font-mono text-xs text-muted">Ref {correlation}</p> : null}
@@ -141,9 +144,9 @@ function DepositSettlement({ record, onClose }: { record: ActivityRecord; onClos
           <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={onClose}>Close</button>
         ) : null}
       </div>
-      <p className="discreet font-mono text-sm tabular-nums">{record.amount} {record.symbol}</p>
+      <p className="font-mono text-sm tabular-nums"><CafeMask>{record.amount} {record.symbol}</CafeMask></p>
       <p className="text-sm text-secondary">{new Date(record.createdAt).toLocaleString()}</p>
-      {record.txHash ? <p className="break-all font-mono text-xs">{record.txHash}</p> : null}
+      {record.txHash ? <p className="break-all font-mono text-xs"><CafeMask kind="secret">{record.txHash}</CafeMask></p> : null}
       {record.txHash ? (
         <a className="text-sm text-accent" href={`https://bscscan.com/tx/${record.txHash}`} target="_blank" rel="noreferrer">
           View on BscScan
