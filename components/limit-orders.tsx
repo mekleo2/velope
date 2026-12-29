@@ -26,6 +26,7 @@ import type { TokenInfo } from "@/lib/types";
 
 type OrderView = {
   id: string;
+  aliases: string[];
   fillStatus: string;
   payoutFinal: boolean;
   quantity: string;
@@ -40,6 +41,32 @@ type OrderView = {
   filled: string;
 };
 
+function canonicalStatus(status: string) {
+  const name = status.trim().toUpperCase();
+  if (name === "CANCELLED") return "CANCELED";
+  return name;
+}
+
+function isTerminalStatus(status: string) {
+  const name = canonicalStatus(status);
+  return name === "CANCELED" || name === "FILLED" || name === "EXPIRED";
+}
+
+function statusFrom(attributes: Record<string, unknown>) {
+  const candidates = [attributes.fillStatus, attributes.orderStatus, attributes.status].map((value) => canonicalStatus(text(value))).filter(Boolean);
+  return candidates.find((status) => isTerminalStatus(status)) ?? candidates.find((status) => status !== "UNKNOWN") ?? candidates[0] ?? "UNKNOWN";
+}
+
+function identityKeys(record: Record<string, unknown> | null, attributes: Record<string, unknown> | null) {
+  const keyText = (value: unknown) => {
+    if (typeof value === "string") return value.trim();
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+    return "";
+  };
+  const keys = [keyText(attributes?.orderId), keyText(attributes?.id), keyText(record?.id)].filter(Boolean);
+  return [...new Set(keys)];
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
@@ -51,8 +78,8 @@ function text(value: unknown) {
 function readOrder(value: unknown): OrderView | null {
   const record = asRecord(value);
   const attributes = asRecord(record?.attributes) ?? record;
-  const id = String(record?.id ?? attributes?.orderId ?? "");
-  if (!attributes || !id) return null;
+  const aliases = identityKeys(record, attributes);
+  if (!attributes || aliases.length === 0) return null;
   const side = String(attributes.side ?? "");
   const fills = Array.isArray(attributes.partialFills) ? attributes.partialFills : [];
   const filled = fills.reduce((sum, fill) => {
@@ -71,8 +98,9 @@ function readOrder(value: unknown): OrderView | null {
   const maxAmountIn = text(swapView?.maxAmountIn);
   const fundAmount = side === "BUY" ? maxAmountIn || amountIn : amountIn || maxAmountIn;
   return {
-    id,
-    fillStatus: String(attributes.fillStatus ?? "UNKNOWN"),
+    id: aliases[0],
+    aliases,
+    fillStatus: statusFrom(attributes),
     payoutFinal: attributes.isPayoutStatusFinal === true,
     quantity: String(attributes.quantity ?? "0"),
     price: String(attributes.price ?? ""),
@@ -87,16 +115,70 @@ function readOrder(value: unknown): OrderView | null {
   };
 }
 
-function isTerminalStatus(status: string) {
-  const name = status.toUpperCase();
-  return name === "CANCELED" || name === "CANCELLED" || name === "FILLED" || name === "EXPIRED";
-}
-
 function ordersFrom(payload: unknown) {
   const record = asRecord(payload);
   const data = record?.data;
   const rows = Array.isArray(data) ? data : data ? [data] : [];
   return rows.map(readOrder).filter((order): order is OrderView => Boolean(order));
+}
+
+function rememberKeys(order: OrderView) {
+  return [...new Set([order.id, ...order.aliases].map((key) => key.trim()).filter(Boolean))];
+}
+
+function stabilizeOrders(
+  incoming: OrderView[],
+  cancelRequested: Set<string>,
+  terminal: Map<string, string>,
+  pinned: Map<string, OrderView>,
+) {
+  const incomingByKey = new Map<string, OrderView>();
+  for (const order of incoming) {
+    const normalized = { ...order, id: order.id.trim(), fillStatus: canonicalStatus(order.fillStatus), aliases: rememberKeys(order) };
+    for (const key of normalized.aliases) incomingByKey.set(key, normalized);
+    for (const key of normalized.aliases) pinned.set(key, normalized);
+    if (normalized.fillStatus === "PENDING_CANCEL") {
+      for (const key of normalized.aliases) cancelRequested.add(key);
+    }
+    if (isTerminalStatus(normalized.fillStatus)) {
+      for (const key of normalized.aliases) terminal.set(key, normalized.fillStatus);
+    }
+  }
+
+  for (const id of cancelRequested) {
+    const row = incomingByKey.get(id);
+    if (row && !isTerminalStatus(row.fillStatus)) continue;
+    const specific = row && isTerminalStatus(row.fillStatus) ? row.fillStatus : terminal.get(id) || "CANCELED";
+    const keys = row ? row.aliases : [id];
+    for (const key of keys) terminal.set(key, specific);
+  }
+
+  const result: OrderView[] = [];
+  const emitted = new Set<string>();
+  for (const order of incomingByKey.values()) {
+    if (emitted.has(order.id)) continue;
+    emitted.add(order.id);
+    const pinnedStatus = order.aliases.map((key) => terminal.get(key)).find((status) => status && isTerminalStatus(status));
+    if (pinnedStatus && !isTerminalStatus(order.fillStatus)) {
+      const next = { ...order, fillStatus: pinnedStatus };
+      for (const key of next.aliases) pinned.set(key, next);
+      result.push(next);
+      continue;
+    }
+    result.push(order);
+  }
+
+  for (const [id, status] of terminal) {
+    if (!isTerminalStatus(status) || incomingByKey.has(id)) continue;
+    const previous = pinned.get(id);
+    if (!previous || emitted.has(previous.id)) continue;
+    emitted.add(previous.id);
+    const next = { ...previous, fillStatus: canonicalStatus(status) };
+    pinned.set(previous.id, next);
+    for (const key of next.aliases) pinned.set(key, next);
+    result.push(next);
+  }
+  return result;
 }
 
 const rememberedLimits = new Set<string>();
@@ -297,6 +379,8 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
   const fundingLock = useRef<string | null>(null);
   const fetchSeqRef = useRef(0);
   const terminalStatusRef = useRef(new Map<string, string>());
+  const cancelRequestedIds = useRef(new Set<string>());
+  const pinnedOrdersRef = useRef(new Map<string, OrderView>());
   const pinnedPair = useRef(false);
   const touchedPair = useRef(false);
   const priceTouched = useRef(false);
@@ -439,13 +523,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
       ]);
       if (seq !== fetchSeqRef.current) return;
       const nextTokens = parseTokens(tokenPayload);
-      const nextOrders = ordersFrom(listed).map((order) => {
-        const status = order.fillStatus.toUpperCase();
-        const remembered = terminalStatusRef.current.get(order.id);
-        if (remembered && !isTerminalStatus(status)) return { ...order, fillStatus: remembered };
-        if (isTerminalStatus(status)) terminalStatusRef.current.set(order.id, status);
-        return order;
-      });
+      const nextOrders = stabilizeOrders(ordersFrom(listed), cancelRequestedIds.current, terminalStatusRef.current, pinnedOrdersRef.current);
       setTokens(nextTokens);
       setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
       setOrders(nextOrders);
@@ -678,6 +756,8 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
 
   async function cancel(orderId: string) {
     if (!address || cancellingId) return;
+    const existing = orders.find((order) => order.id === orderId || order.aliases.includes(orderId));
+    for (const key of existing?.aliases ?? [orderId]) cancelRequestedIds.current.add(key);
     setCancellingId(orderId);
     setError("");
     setNote("");
@@ -951,11 +1031,13 @@ export function ActiveLimitOrders() {
   const { tokens, orders, ordersReady, refreshing, cancel, cancellingId, fund, fundingId, error } = useLimits();
   const [panel, setPanel] = useState<"active" | "history">("active");
   const kept = useRef<{ active: OrderView[]; history: OrderView[] }>({ active: [], history: [] });
-  const history = orders.filter((order) => ["CANCELED", "CANCELLED", "FILLED", "EXPIRED"].includes(order.fillStatus.toUpperCase()));
-  const live = orders.filter((order) => !history.includes(order));
+  const history = orders.filter((order) => isTerminalStatus(order.fillStatus));
+  const live = orders.filter((order) => !isTerminalStatus(order.fillStatus));
   const filtered = panel === "history" ? history : live;
   if (filtered.length) kept.current[panel] = filtered;
-  const rows = filtered.length || !refreshing ? filtered : kept.current[panel];
+  const otherIds = new Set((panel === "history" ? live : history).map((order) => order.id));
+  const fallback = kept.current[panel].filter((order) => !otherIds.has(order.id));
+  const rows = filtered.length || !refreshing ? filtered : fallback;
   return (
     <section className="rounded-xl border border-line bg-surface p-5">
       <div className="flex items-center justify-between gap-3">
@@ -975,7 +1057,8 @@ export function ActiveLimitOrders() {
       </div>
       <p className="mt-1 text-xs text-secondary">Cancel is asynchronous. A final slice can still fill, and the order may end filled instead of canceled.</p>
       {error ? <div className="mt-3"><Notice tone="danger">{error}</Notice></div> : null}
-      <div className="mt-4 grid gap-2">
+      <div className="mt-4 max-h-[460px] overflow-y-auto pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/15">
+        <div className="grid gap-2">
         {rows.length === 0 && ordersReady && !refreshing ? <p className="text-sm text-secondary">{panel === "history" ? "No past orders yet." : "No active orders yet."}</p> : null}
         {rows.map((order) => {
           const baseToken = tokens.find((token) => token.assetId === order.baseAsset);
@@ -1035,6 +1118,7 @@ export function ActiveLimitOrders() {
             </div>
           );
         })}
+        </div>
       </div>
     </section>
   );
