@@ -349,7 +349,7 @@ export default function SwapPage() {
           )}
         </section>
       </div>
-      <aside className="grid gap-4 lg:sticky lg:top-20 lg:col-span-5">
+      <aside className="grid gap-4 lg:sticky lg:top-[4.5rem] lg:col-span-5">
         <PocketBalances />
         {mode === "limit" && LIMIT_ORDERS_ENABLED ? <ActiveLimitOrders /> : (
           <section className="rounded-xl border border-line bg-surface p-5">

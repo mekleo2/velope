@@ -156,7 +156,7 @@ export function TokenCombobox({
         onChange={(event) => setQuery(event.target.value)}
       />
       {open && variant === "destination" ? (
-        <div className="absolute left-0 z-30 mt-1 max-h-80 w-full overflow-auto rounded-xl border border-line bg-[#141619] p-2 shadow-xl">
+        <div className="thin-scroll absolute left-0 z-30 mt-1 max-h-80 w-full overflow-auto rounded-xl border border-line bg-[#141619] p-2 shadow-xl">
           <ul className="grid gap-2" role="listbox">
             {groups.map((group) => (
               <li key={group.id}>
@@ -189,7 +189,7 @@ export function TokenCombobox({
         </div>
       ) : null}
       {open && variant !== "destination" ? (
-        <ul className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-line bg-surface p-1">
+        <ul className="thin-scroll absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-line bg-surface p-1">
           <li>
             <button type="button" className="min-h-11 w-full rounded-lg px-3 text-left text-sm" onMouseDown={() => choose("")}>
               Any

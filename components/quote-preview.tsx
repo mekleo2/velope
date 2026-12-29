@@ -29,7 +29,7 @@ function FeeReadout({ text }: { text: string }) {
         const tail = gap >= 0 ? line.slice(gap + 1) : "";
         const amount = tail.includes("\u00a0");
         return (
-          <span key={line} className="block">
+          <span key={line} className="block tabular-nums">
             {amount ? (
               <>
                 {line.slice(0, gap)} <Amount>{tail}</Amount>

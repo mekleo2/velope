@@ -471,8 +471,8 @@ export default function ActivityPage() {
 
   return (
     <Shell>
-      <div className="grid items-start gap-6 lg:grid-cols-12">
-        <div className="grid gap-4 lg:col-span-7">
+      <div className="grid items-start gap-6">
+        <div className="grid gap-4">
           {lockedLocal ? (
             <UnlockPocketCard title="Pocket is locked" detail="Unlock to view transactions, cash links, and contacts saved on this device." />
           ) : (
@@ -868,14 +868,14 @@ export default function ActivityPage() {
           )}
           {error && !lockedLocal ? <Notice tone="danger">{error}</Notice> : null}
         </div>
-        <aside className="grid gap-4 lg:sticky lg:top-20 lg:col-span-5">
+        <aside className="grid gap-4 lg:grid-cols-2">
           <PocketBalances />
           <section className="rounded-xl border border-line bg-surface p-5">
             <h2 className="text-base font-medium">Pocket security</h2>
             <dl className="mt-4 grid gap-2 text-sm">
               <div className="flex justify-between gap-3">
                 <dt className="text-secondary">Address</dt>
-                <dd className="font-mono text-xs">{pocketAddress ? `${pocketAddress.slice(0, 6)}…${pocketAddress.slice(-4)}` : "Locked"}</dd>
+                <dd className="font-mono text-xs tabular-nums">{pocketAddress ? `${pocketAddress.slice(0, 6)}..${pocketAddress.slice(-4)}` : "Locked"}</dd>
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-secondary">On this device</dt>

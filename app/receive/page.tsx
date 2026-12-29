@@ -503,7 +503,7 @@ export default function ReceivePage() {
                   <details className="rounded-lg border border-line bg-surface-2 px-3 py-2">
                     <summary className="cursor-pointer text-sm">Supported networks ({badges.length})</summary>
                     <p className="mt-2 text-sm text-secondary">One shared EVM address. BSC is listed only when 1Click returns it.</p>
-                    <ul className="mt-3 grid max-h-56 grid-cols-2 gap-2 overflow-y-auto">
+                    <ul className="thin-scroll mt-3 grid max-h-56 grid-cols-2 gap-2 overflow-y-auto">
                       {badges.map((badge) => (
                         <li key={`${badge.blockchain}-${badge.address}`}>
                           <NetworkCopy blockchain={badge.blockchain} address={badge.address} memo={badge.memo} />
@@ -521,7 +521,7 @@ export default function ReceivePage() {
           {note ? <Notice tone="ok">{note}</Notice> : null}
           {error ? <Notice tone="danger">{error}</Notice> : null}
         </div>
-        <aside className="grid gap-4 lg:sticky lg:top-20 lg:col-span-5">
+        <aside className="grid gap-4 lg:sticky lg:top-[4.5rem] lg:col-span-5">
           <PocketBalances />
           {tab === "topup" ? (
             <section className="rounded-xl border border-line bg-surface p-5">

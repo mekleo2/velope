@@ -19,7 +19,7 @@ export function Field({ label, children }: { label: string; children: React.Reac
 }
 
 export const inputClass =
-  "h-10 w-full rounded-lg border border-line bg-surface-2 px-3 text-sm text-fg outline-none placeholder:text-muted focus:border-[rgba(212,175,106,0.45)]";
+  "h-10 w-full rounded-lg border border-white/10 bg-surface-2 px-3 text-sm tabular-nums text-fg outline-none transition-colors placeholder:text-muted focus-visible:border-[rgba(212,175,106,0.55)] disabled:cursor-not-allowed disabled:opacity-50";
 
 export function Notice({ tone = "neutral", children }: { tone?: "neutral" | "danger" | "ok"; children: React.ReactNode }) {
   const toneClass = tone === "danger" ? "text-danger" : tone === "ok" ? "text-ok" : "text-secondary";
@@ -30,7 +30,7 @@ export function Primary({ children, ...props }: React.ButtonHTMLAttributes<HTMLB
   return (
     <button
       {...props}
-      className="inline-flex h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-[#8d7444] disabled:text-[#f7f1e4] disabled:opacity-100 disabled:hover:bg-[#8d7444]"
+      className="inline-flex h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-[#8d7444] disabled:text-[#f7f1e4] disabled:opacity-100 disabled:hover:bg-[#8d7444]"
     >
       {children}
     </button>

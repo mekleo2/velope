@@ -1238,7 +1238,7 @@ function PayoutScreen() {
             {error ? <div className="mt-4 grid gap-1">{error.split("\n").map((line) => <Notice key={line} tone="danger">{line}</Notice>)}</div> : null}
           </section>
         </div>
-        <aside className="grid gap-4 lg:sticky lg:top-20 lg:col-span-5">
+        <aside className="grid gap-4 lg:sticky lg:top-[4.5rem] lg:col-span-5">
           <PocketBalances />
           <section className="rounded-xl border border-line bg-surface p-5">
             <h2 className="text-base font-medium">Payout summary</h2>

@@ -381,6 +381,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
   const terminalStatusRef = useRef(new Map<string, string>());
   const cancelRequestedIds = useRef(new Set<string>());
   const pinnedOrdersRef = useRef(new Map<string, OrderView>());
+  const cancelNoteId = useRef("");
   const pinnedPair = useRef(false);
   const touchedPair = useRef(false);
   const priceTouched = useRef(false);
@@ -528,6 +529,15 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
       setBalances(spendableBalances(parseBalances(balancePayload, nextTokens)));
       setOrders(nextOrders);
       setOrdersReady(true);
+      const noted = cancelNoteId.current;
+      if (noted) {
+        const row = nextOrders.find((order) => order.id === noted || order.aliases.includes(noted));
+        const stillActive = Boolean(row) && !isTerminalStatus(row?.fillStatus ?? "");
+        if (!stillActive) {
+          cancelNoteId.current = "";
+          setNote((current) => (current.startsWith("Cancel requested") ? "" : current));
+        }
+      }
       const locked = fundingLock.current;
       if (locked) {
         const row = nextOrders.find((order) => order.id === locked);
@@ -654,6 +664,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
     if (!address || !base || !quote || base.assetId === quote.assetId) return;
     setBusy(true);
     setError("");
+    cancelNoteId.current = "";
     setNote("Creating order…");
     let createdId = "";
     try {
@@ -765,6 +776,7 @@ export function LimitOrderProvider({ children }: { children: React.ReactNode }) 
       const session = await ensureSession(address.toLowerCase());
       if (!session) throw new Error("Unlock the pocket first.");
       await apiPost(`/api/orders/${orderId}/cancel`, {}, session);
+      cancelNoteId.current = orderId;
       setNote("Cancel requested. Matching stops, but a final slice can still fill before the refund.");
       await load();
     } catch (reason) {
@@ -950,7 +962,7 @@ export function LimitOrderForm() {
         <span className="flex items-center justify-between gap-3">
           <span>Target price (quote per 1 base)</span>
           {spotText ? (
-            <button type="button" className="shrink-0 text-xs text-[#D4AF6A] hover:underline" onClick={() => applyOffset(0)}>
+            <button type="button" className="shrink-0 text-xs tabular-nums text-[#D4AF6A] hover:underline" onClick={() => applyOffset(0)}>
               Market: ~{spotText} {quote?.symbol ?? ""}
             </button>
           ) : null}
@@ -1057,7 +1069,7 @@ export function ActiveLimitOrders() {
       </div>
       <p className="mt-1 text-xs text-secondary">Cancel is asynchronous. A final slice can still fill, and the order may end filled instead of canceled.</p>
       {error ? <div className="mt-3"><Notice tone="danger">{error}</Notice></div> : null}
-      <div className="mt-4 max-h-[460px] overflow-y-auto pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/15">
+      <div className="thin-scroll mt-4 max-h-[460px] overflow-y-auto pr-1">
         <div className="grid gap-2">
         {rows.length === 0 && ordersReady && !refreshing ? <p className="text-sm text-secondary">{panel === "history" ? "No past orders yet." : "No active orders yet."}</p> : null}
         {rows.map((order) => {
@@ -1089,7 +1101,7 @@ export function ActiveLimitOrders() {
               <p className="discreet mt-2 font-mono text-xs tabular-nums">
                 {formatDisplay(order.quantity, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? "base"} at {order.price} {quoteToken?.symbol ?? "quote"}
               </p>
-              <p className="text-xs text-muted">Filled {formatDisplay(order.filled, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""} · remaining {formatDisplay(remaining, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""}</p>
+              <p className="text-xs tabular-nums text-muted">Filled {formatDisplay(order.filled, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""} · remaining {formatDisplay(remaining, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""}</p>
               <p className="text-xs text-muted">{when}</p>
               {!terminal || awaiting ? (
                 <div className="mt-2 flex flex-wrap gap-2">

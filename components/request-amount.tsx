@@ -99,7 +99,7 @@ export function RequestAmount({
           </button>
         </div>
         {moreOpen ? (
-          <div className="absolute z-30 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-line bg-[#141619] p-2 shadow-xl">
+          <div className="thin-scroll absolute z-30 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-line bg-[#141619] p-2 shadow-xl">
             <input
               className="mb-2 h-10 w-full rounded-lg border border-line bg-surface-2 px-3 text-sm"
               value={query}

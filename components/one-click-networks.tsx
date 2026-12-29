@@ -168,7 +168,7 @@ export function PocketAssetPicker({
         <span className="text-muted">{open ? "▴" : "▾"}</span>
       </button>
       {open ? (
-        <div className="absolute z-30 mt-1 max-h-80 w-full overflow-auto rounded-xl border border-line bg-[#141619] p-2 shadow-xl">
+        <div className="thin-scroll absolute z-30 mt-1 max-h-80 w-full overflow-auto rounded-xl border border-line bg-[#141619] p-2 shadow-xl">
           <input
             ref={searchRef}
             className={`${inputClass} mb-2`}

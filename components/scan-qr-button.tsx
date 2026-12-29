@@ -29,7 +29,7 @@ export function ScanQrButton({ compact = false }: { compact?: boolean }) {
     <>
       <button
         type="button"
-        className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-line px-3 text-sm ${compact ? "w-10 px-0" : ""}`}
+        className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 text-secondary transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-50 ${compact ? "" : "w-auto gap-2 px-3 text-sm"}`}
         aria-label="Scan QR"
         title="Scan QR"
         onClick={() => {
