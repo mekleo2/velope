@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ShieldCheck } from "lucide-react";
+import { Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { Shell } from "@/components/kit";
 import { PocketOnboarding, useActivePocket } from "@/components/pocket-mode";
 
@@ -59,6 +59,7 @@ export default function HomePage() {
 
 function LandingShowcase() {
   const [face, setFace] = useState<"private" | "explorer">("private");
+  const [peek, setPeek] = useState(false);
 
   return (
     <div className="mx-auto w-full max-w-[480px] lg:ml-auto">
@@ -83,7 +84,18 @@ function LandingShowcase() {
           <div className="relative mt-8 flex min-h-[148px] flex-1 flex-col justify-end">
             {face === "private" ? (
               <>
-                <p className="font-mono text-4xl tracking-tight tabular-nums">2,480.00</p>
+                <div className="flex items-center gap-2">
+                  <p className={`font-mono text-4xl tabular-nums ${peek ? "tracking-tight" : "tracking-[0.14em]"}`}>{peek ? "2,480.00" : "∗∗∗∗.∗∗"}</p>
+                  <button
+                    type="button"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:text-white/80"
+                    aria-label="Peek sample balance"
+                    aria-pressed={peek}
+                    onClick={() => setPeek((value) => !value)}
+                  >
+                    {peek ? <EyeOff size={16} strokeWidth={1.5} /> : <Eye size={16} strokeWidth={1.5} />}
+                  </button>
+                </div>
                 <p className="mt-1 text-sm text-secondary">USDT · private balance</p>
                 <div className="mt-8 flex items-center justify-between gap-3">
                   <div className="flex gap-1.5">
@@ -91,7 +103,7 @@ function LandingShowcase() {
                       <span key={symbol} className="rounded-full border border-white/10 px-2 py-0.5 text-[11px] text-secondary">{symbol}</span>
                     ))}
                   </div>
-                  <span className="shrink-0 text-[11px] text-muted">0 BSC gas · Off-chain</span>
+                  <span className="shrink-0 text-[11px] text-white/55">0 BSC gas · Off-chain</span>
                 </div>
               </>
             ) : (
@@ -113,7 +125,7 @@ function LandingShowcase() {
         <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-5 py-4">
           <div className="flex items-center justify-between gap-3">
             <span className="inline-flex items-center rounded-full border border-emerald-400/35 bg-emerald-400/10 px-2.5 py-1 text-xs font-medium text-emerald-300">ERC-191 Verified ✓</span>
-            <span className="text-xs text-muted">Sample receipt</span>
+            <span className="text-xs text-white/55">Sample receipt</span>
           </div>
           <div className="mt-3 flex items-center justify-between gap-3">
             <p className="min-w-0 text-xs tabular-nums text-secondary">45.00 USDT · 0.000 BNB gas · Zero-wallet proof</p>
@@ -121,7 +133,7 @@ function LandingShowcase() {
           </div>
         </div>
       </div>
-      <p className="mt-3 text-center text-xs text-muted">Interactive sample preview — real pockets stay encrypted locally.</p>
+      <p className="mt-3 text-center text-xs text-white/55">Interactive sample preview — real pockets stay encrypted locally.</p>
     </div>
   );
 }
