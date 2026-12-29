@@ -19,7 +19,8 @@ const NAV = [
   { href: "/activity", label: "Activity", icon: ScrollText },
 ] as const;
 
-const FRAME = "mx-auto w-full max-w-[1280px] px-5 sm:px-8";
+const EDGE = "w-full px-5 sm:px-8 lg:px-10";
+const WORKSPACE = "mx-auto w-full max-w-[1560px] px-5 sm:px-8 lg:px-10";
 const ICON_BUTTON =
   "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 text-secondary transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -46,7 +47,7 @@ function LandingFrame({ children, wide }: { children: React.ReactNode; wide: boo
   return (
     <div className="flex min-h-screen flex-col">
       <header className="border-b border-white/[0.06]">
-        <div className={`${FRAME} flex h-14 items-center justify-between gap-3`}>
+        <div className={`${EDGE} flex h-14 items-center justify-between gap-3`}>
         <Link href="/" className="flex items-center gap-2.5">
           <VelopeMark size={28} />
           <VelopeWordmark />
@@ -88,7 +89,7 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-30 h-16 border-b border-white/[0.06] bg-[#090A0B]/80 backdrop-blur-md">
-        <div className={`${FRAME} flex h-16 items-center gap-3`}>
+        <div className={`${EDGE} flex h-16 items-center gap-3`}>
           <Link href="/" className="flex shrink-0 items-center gap-2.5">
             <VelopeMark size={28} />
             <VelopeWordmark />
@@ -129,9 +130,9 @@ function AppFrame({ pathname, children }: { pathname: string; children: React.Re
           </div>
         </div>
       </header>
-      <main className={`${FRAME} flex-1 py-6 pb-20 md:pb-8`}>{children}</main>
+      <main className={`${WORKSPACE} flex-1 py-6 pb-20 md:pb-8`}>{children}</main>
       <footer className="mt-auto hidden border-t border-white/[0.06] md:block">
-        <div className={`${FRAME} flex h-10 items-center justify-between text-xs text-muted`}>
+        <div className={`${EDGE} flex h-10 items-center justify-between text-xs text-muted`}>
           <span>BSC · 56</span>
           <span>Private by default · Provable on demand</span>
         </div>

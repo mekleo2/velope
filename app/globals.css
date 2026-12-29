@@ -27,7 +27,9 @@
   html, body { min-height: 100%; }
   body {
     margin: 0;
-    background: var(--color-bg);
+    background-color: var(--color-bg);
+    background-image: radial-gradient(ellipse 80% 45% at 50% -10%, rgba(212, 175, 55, 0.055), transparent 70%);
+    background-repeat: no-repeat;
     color: var(--color-fg);
     font-family: var(--font-sans);
     line-height: 1.5;

@@ -368,7 +368,10 @@ export default function ReceivePage() {
   return (
     <Shell>
       <div className="grid items-start gap-6 lg:grid-cols-12">
-        <div className="grid gap-4 lg:col-span-7">
+        <aside className="hidden xl:sticky xl:top-24 xl:col-span-3 xl:block">
+          <PocketBalances />
+        </aside>
+        <div className="grid gap-4 lg:col-span-7 xl:col-span-5">
           {pocket.mode === "local" && pocket.sessionStatus === "failed" ? (
             <Card title="Pocket session">
               <p className="text-sm text-secondary">The private pocket is open on this device, but the session did not start.</p>
@@ -521,8 +524,10 @@ export default function ReceivePage() {
           {note ? <Notice tone="ok">{note}</Notice> : null}
           {error ? <Notice tone="danger">{error}</Notice> : null}
         </div>
-        <aside className="grid gap-4 lg:sticky lg:top-[4.5rem] lg:col-span-5">
-          <PocketBalances />
+        <aside className="grid gap-4 lg:sticky lg:top-24 lg:col-span-5 xl:col-span-4">
+          <div className="xl:hidden">
+            <PocketBalances />
+          </div>
           {tab === "topup" ? (
             <section className="rounded-xl border border-line bg-surface p-5">
               <h2 className="text-base font-medium">How funds enter</h2>

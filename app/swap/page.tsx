@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LimitOrderForm, LimitOrderProvider, ActiveLimitOrders, LIMIT_ORDERS_ENABLED } from "@/components/limit-orders";
 import { useActivePocket } from "@/components/pocket-mode";
+import { useDiscreet } from "@/components/discreet";
 import { QuotePreview } from "@/components/quote-preview";
 import { TokenCombobox } from "@/components/token-combobox";
 import { PocketBalances } from "@/components/balances";
@@ -57,6 +58,7 @@ function bscQuick(tokenList: TokenInfo[], symbol: string, exclude: string) {
 export default function SwapPage() {
   const { address, signMessageAsync, mode: signerMode } = useActivePocket();
   const { spendable: balances, ready: balancesReady } = usePocketBalances();
+  const hideBalances = useDiscreet().on;
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [fromId, setFromId] = useState("");
   const [toId, setToId] = useState("");
@@ -224,7 +226,10 @@ export default function SwapPage() {
 
   const workspace = (
     <div className="grid items-start gap-6 lg:grid-cols-12">
-      <div className="lg:col-span-7">
+      <aside className="hidden xl:sticky xl:top-24 xl:col-span-3 xl:block">
+        <PocketBalances />
+      </aside>
+      <div className="lg:col-span-7 xl:col-span-5">
         <section className="rounded-xl border border-line bg-surface p-5 sm:p-6">
           {LIMIT_ORDERS_ENABLED ? (
           <Segmented
@@ -263,7 +268,7 @@ export default function SwapPage() {
                   <option value="">Choose</option>
                   {balances.map((row) => (
                     <option key={row.assetId} value={row.assetId}>
-                      {row.symbol} · {formatDisplay(row.raw, row.decimals)}
+                      {row.symbol} · {hideBalances ? "••••••" : formatDisplay(row.raw, row.decimals)}
                     </option>
                   ))}
                 </select>
@@ -349,8 +354,10 @@ export default function SwapPage() {
           )}
         </section>
       </div>
-      <aside className="grid gap-4 lg:sticky lg:top-[4.5rem] lg:col-span-5">
-        <PocketBalances />
+      <aside className="grid gap-4 lg:sticky lg:top-24 lg:col-span-5 xl:col-span-4">
+        <div className="xl:hidden">
+          <PocketBalances />
+        </div>
         {mode === "limit" && LIMIT_ORDERS_ENABLED ? <ActiveLimitOrders /> : (
           <section className="rounded-xl border border-line bg-surface p-5">
             <h2 className="text-base font-medium">Private swap</h2>
@@ -359,7 +366,7 @@ export default function SwapPage() {
               <li>Refunds stay in the pocket.</li>
               <li className="text-ok">0 BSC gas.</li>
             </ul>
-            {sourceBalance ? <p className="discreet mt-4 font-mono text-sm tabular-nums">{formatDisplay(sourceBalance.raw, sourceBalance.decimals)} {sourceBalance.symbol} available</p> : null}
+            {sourceBalance ? <p className="mt-4 font-mono text-sm tabular-nums">{hideBalances ? "••••••" : formatDisplay(sourceBalance.raw, sourceBalance.decimals)} {sourceBalance.symbol} available</p> : null}
           </section>
         )}
       </aside>

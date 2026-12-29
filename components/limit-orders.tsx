@@ -1069,7 +1069,7 @@ export function ActiveLimitOrders() {
       </div>
       <p className="mt-1 text-xs text-secondary">Cancel is asynchronous. A final slice can still fill, and the order may end filled instead of canceled.</p>
       {error ? <div className="mt-3"><Notice tone="danger">{error}</Notice></div> : null}
-      <div className="thin-scroll mt-4 max-h-[460px] overflow-y-auto pr-1">
+      <div className="thin-scroll mt-4 max-h-[540px] overflow-y-auto pr-1">
         <div className="grid gap-2">
         {rows.length === 0 && ordersReady && !refreshing ? <p className="text-sm text-secondary">{panel === "history" ? "No past orders yet." : "No active orders yet."}</p> : null}
         {rows.map((order) => {

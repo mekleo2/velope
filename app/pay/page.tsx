@@ -14,6 +14,7 @@ import { QrFrame } from "@/components/qr-frame";
 import { PocketBalances } from "@/components/balances";
 import { CreditBanner, usePocketBalances } from "@/components/balance-store";
 import { UnlockPocketCard, useActivePocket } from "@/components/pocket-mode";
+import { useDiscreet } from "@/components/discreet";
 import { Field, Notice, PercentInput, Primary, Segmented, Shell, Card, inputClass } from "@/components/kit";
 import { bscAsset, RecipientChainSelect } from "@/components/one-click-networks";
 import { apiGet, apiPost, ensureSession, messageFrom } from "@/lib/client/api";
@@ -241,6 +242,7 @@ function PayoutScreen() {
   const pocket = useActivePocket();
   const { address, signMessageAsync, mode } = pocket;
   const { spendable: balances, ready: balancesReady, watchBnbCredit } = usePocketBalances();
+  const hideBalances = useDiscreet().on;
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [fromId, setFromId] = useState("");
@@ -932,7 +934,10 @@ function PayoutScreen() {
   return (
     <Shell>
       <div className="grid items-start gap-6 lg:grid-cols-12">
-        <div className="grid gap-4 lg:col-span-7">
+        <aside className="hidden xl:sticky xl:top-24 xl:col-span-3 xl:block">
+          <PocketBalances />
+        </aside>
+        <div className="grid gap-4 lg:col-span-7 xl:col-span-5">
           {locked ? (
             <UnlockPocketCard
               title="Unlock pocket to pay"
@@ -969,7 +974,7 @@ function PayoutScreen() {
                     {fromReady ? null : <option value="">Choose</option>}
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
-                        {row.symbol} · {formatDisplay(row.raw, row.decimals)}
+                        {row.symbol} · {hideBalances ? "••••••" : formatDisplay(row.raw, row.decimals)}
                       </option>
                     ))}
                   </select>
@@ -1127,7 +1132,7 @@ function PayoutScreen() {
                     {fromReady ? null : <option value="">Choose</option>}
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
-                        {row.symbol} · {formatDisplay(row.raw, row.decimals)}
+                        {row.symbol} · {hideBalances ? "••••••" : formatDisplay(row.raw, row.decimals)}
                       </option>
                     ))}
                   </select>
@@ -1223,7 +1228,7 @@ function PayoutScreen() {
                     {fromReady ? null : <option value="">Choose</option>}
                     {balances.map((row) => (
                       <option key={row.assetId} value={row.assetId}>
-                        {row.symbol} · {formatDisplay(row.raw, row.decimals)}
+                        {row.symbol} · {hideBalances ? "••••••" : formatDisplay(row.raw, row.decimals)}
                       </option>
                     ))}
                   </select>
@@ -1238,8 +1243,10 @@ function PayoutScreen() {
             {error ? <div className="mt-4 grid gap-1">{error.split("\n").map((line) => <Notice key={line} tone="danger">{line}</Notice>)}</div> : null}
           </section>
         </div>
-        <aside className="grid gap-4 lg:sticky lg:top-[4.5rem] lg:col-span-5">
-          <PocketBalances />
+        <aside className="grid gap-4 lg:sticky lg:top-24 lg:col-span-5 xl:col-span-4">
+          <div className="xl:hidden">
+            <PocketBalances />
+          </div>
           <section className="rounded-xl border border-line bg-surface p-5">
             <h2 className="text-base font-medium">Payout summary</h2>
             <dl className="mt-4 grid gap-2 text-sm">
