@@ -1004,7 +1004,7 @@ export function LimitOrderForm() {
         </div>
       </div>
       <Field label="Quantity (base)">
-        <input id="limit-quantity" name="quantity" autoComplete="off" className={`${inputClass} discreet`} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="0.00" />
+        <input id="limit-quantity" name="quantity" autoComplete="off" className={inputClass} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="0.00" />
       </Field>
       {side === "SELL" ? (
         <div className="flex flex-wrap gap-1.5">
@@ -1016,7 +1016,7 @@ export function LimitOrderForm() {
         </div>
       ) : null}
       <Field label={side === "BUY" ? `Total spend (${quote?.symbol ?? "quote"})` : `Total receive (${quote?.symbol ?? "quote"})`}>
-        <input id="limit-total" name="total" autoComplete="off" className={`${inputClass} discreet`} value={total} onChange={(event) => setTotal(event.target.value)} placeholder="0.00" />
+        <input id="limit-total" name="total" autoComplete="off" className={inputClass} value={total} onChange={(event) => setTotal(event.target.value)} placeholder="0.00" />
       </Field>
       {side === "BUY" ? (
         <div className="flex flex-wrap gap-1.5">
@@ -1101,7 +1101,7 @@ export function ActiveLimitOrders() {
               <p className="discreet mt-2 font-mono text-xs tabular-nums">
                 {formatDisplay(order.quantity, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? "base"} at {order.price} {quoteToken?.symbol ?? "quote"}
               </p>
-              <p className="text-xs tabular-nums text-muted">Filled {formatDisplay(order.filled, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""} · remaining {formatDisplay(remaining, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""}</p>
+              <p className="discreet mt-1 text-xs tabular-nums text-muted">Filled {formatDisplay(order.filled, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""} · remaining {formatDisplay(remaining, baseToken?.decimals ?? 18)} {baseToken?.symbol ?? ""}</p>
               <p className="text-xs text-muted">{when}</p>
               {!terminal || awaiting ? (
                 <div className="mt-2 flex flex-wrap gap-2">

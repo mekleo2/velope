@@ -1002,7 +1002,7 @@ function PayoutScreen() {
                 {requestWarning ? <Notice>{requestWarning}</Notice> : null}
                 <Field label="Amount">
                   <div className="flex gap-2">
-                    <input id="pay-amount" name="amount" autoComplete="off" className={`${inputClass} discreet`} value={rows[0]?.amount ?? ""} onChange={(event) => update(0, { amount: event.target.value })} placeholder="0.00" />
+                    <input id="pay-amount" name="amount" autoComplete="off" className={inputClass} value={rows[0]?.amount ?? ""} onChange={(event) => update(0, { amount: event.target.value })} placeholder="0.00" />
                     {from ? (
                       <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={() => from && update(0, { amount: maxSpendAmount(from.raw, from.decimals, from.symbol) })}>
                         Max
@@ -1102,7 +1102,7 @@ function PayoutScreen() {
                         ) : null}
                       </div>
                       <Field label="Private memo">
-                        <input id="pay-memo" name="memo" className={`${inputClass} discreet`} value={rows[0]?.memo ?? ""} onChange={(event) => update(0, { memo: event.target.value })} placeholder="Stored only on this device" />
+                        <input id="pay-memo" name="memo" className={inputClass} value={rows[0]?.memo ?? ""} onChange={(event) => update(0, { memo: event.target.value })} placeholder="Stored only on this device" />
                       </Field>
                     </div>
                   ) : null}
@@ -1162,10 +1162,10 @@ function PayoutScreen() {
                       </div>
                     </Field>
                     <Field label="Amount">
-                      <input id={`batch-amount-${index}`} name={`amount-${index}`} autoComplete="off" className={`${inputClass} discreet`} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} placeholder="0.00" />
+                      <input id={`batch-amount-${index}`} name={`amount-${index}`} autoComplete="off" className={inputClass} value={row.amount} onChange={(event) => update(index, { amount: event.target.value })} placeholder="0.00" />
                     </Field>
                     <Field label="Memo">
-                      <input id={`batch-memo-${index}`} name={`memo-${index}`} autoComplete="off" className={`${inputClass} discreet`} value={row.memo} onChange={(event) => update(index, { memo: event.target.value })} />
+                      <input id={`batch-memo-${index}`} name={`memo-${index}`} autoComplete="off" className={inputClass} value={row.memo} onChange={(event) => update(index, { memo: event.target.value })} />
                     </Field>
                     {row.state ? <Notice>{row.state}</Notice> : null}
                   </div>
@@ -1235,7 +1235,7 @@ function PayoutScreen() {
                   <p className="mt-2 text-sm text-secondary">Fund from any pocket token — recipient always sweeps native BNB.</p>
                 </Field>
                 <Field label="BNB they can claim">
-                  <input id="cash-amount" name="amount" autoComplete="off" className={`${inputClass} discreet`} value={cashAmount} onChange={(event) => { clearQuoteError(); setCashAmount(event.target.value); }} placeholder="0.00" />
+                  <input id="cash-amount" name="amount" autoComplete="off" className={inputClass} value={cashAmount} onChange={(event) => { clearQuoteError(); setCashAmount(event.target.value); }} placeholder="0.00" />
                 </Field>
                 <Primary disabled={!address || busy} onClick={reviewCash}>Review cash link</Primary>
               </div>

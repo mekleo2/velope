@@ -59,7 +59,7 @@
   .font-mono { font-variant-numeric: tabular-nums; }
 }
 
-body[data-discreet="on"] .discreet {
+body[data-discreet="on"] .discreet:not(input):not(textarea):not(select) {
   filter: blur(8px);
   user-select: none;
 }

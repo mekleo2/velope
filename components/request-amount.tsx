@@ -133,7 +133,7 @@ export function RequestAmount({
       </div>
       <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
         <input
-          className="h-10 w-full rounded-lg border border-line bg-surface-2 px-3 text-sm discreet"
+          className="h-10 w-full rounded-lg border border-line bg-surface-2 px-3 text-sm"
           inputMode="decimal"
           autoComplete="off"
           placeholder="Amount, optional"

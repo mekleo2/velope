@@ -297,7 +297,7 @@ export default function SwapPage() {
               </div>
               <Field label="Amount">
                 <div className="flex gap-2">
-                  <input id="swap-amount" name="amount" autoComplete="off" className={`${inputClass} discreet`} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+                  <input id="swap-amount" name="amount" autoComplete="off" className={inputClass} value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
                   <button type="button" className="h-10 shrink-0 rounded-lg border border-white/10 px-3 text-sm" onClick={() => {
                     const source = balances.find((row) => row.assetId === fromId);
                     if (source) setAmount(maxSpendAmount(source.raw, source.decimals, source.symbol));

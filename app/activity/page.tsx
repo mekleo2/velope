@@ -641,7 +641,7 @@ export default function ActivityPage() {
                   </select>
                 </Field>
                 <Field label="Note">
-                  <input className={`${inputClass} discreet`} value={contactNote} onChange={(event) => setContactNote(event.target.value)} />
+                  <input className={inputClass} value={contactNote} onChange={(event) => setContactNote(event.target.value)} />
                 </Field>
                 <div className="w-fit">
                 <Primary type="button" onClick={async () => {
