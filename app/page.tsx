@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ShieldCheck } from "lucide-react";
 import { Shell } from "@/components/kit";
 import { PocketOnboarding, useActivePocket } from "@/components/pocket-mode";
 
@@ -33,7 +35,7 @@ export default function HomePage() {
               {pocket.local.ready ? <PocketOnboarding onDone={() => router.replace("/receive")} onView={onView} /> : <div className="h-40 animate-pulse rounded-xl bg-surface" />}
             </div>
           </div>
-          <MetalPocketCard />
+          <LandingShowcase />
           </div>
           <section className="mt-16 grid grid-cols-1 gap-4 border-t border-white/[0.06] pt-10 md:grid-cols-3">
             <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-5">
@@ -55,31 +57,75 @@ export default function HomePage() {
   );
 }
 
-function MetalPocketCard() {
+function LandingShowcase() {
+  const [face, setFace] = useState<"private" | "explorer">("private");
+
   return (
-    <div className="relative mx-auto w-full max-w-[440px]">
-      <div className="absolute -inset-10 rounded-full bg-[radial-gradient(circle,rgba(212,175,106,0.16),transparent_68%)]" />
-      <div className="relative aspect-[1.62/1] overflow-hidden rounded-[20px] border border-white/10 bg-gradient-to-br from-[#1b1e23] via-[#141619] to-[#090a0b] p-6 shadow-[0_28px_80px_rgba(0,0,0,0.45)]">
-        <svg viewBox="0 0 320 200" className="pointer-events-none absolute inset-0 h-full w-full" fill="none" aria-hidden="true">
-          <path d="M40 48h240v112H40z" stroke="rgba(212,175,106,0.35)" strokeWidth="1.2" />
-          <path d="M40 56 160 118 280 56" stroke="rgba(212,175,106,0.55)" strokeWidth="1.2" />
-          <path d="M196 28c36 18 64 18 96 0" stroke="rgba(212,175,106,0.25)" />
-          <path d="M208 168c28-16 58-16 92 0" stroke="rgba(212,175,106,0.2)" />
-        </svg>
-        <div className="relative flex h-full flex-col">
-          <div className="flex items-center justify-between gap-2">
-            <p className="display text-2xl">Velope</p>
-            <span className="flex items-center gap-1.5">
-              <span className="tag text-secondary">Sample preview</span>
-              <span className="tag text-secondary">0 BSC gas · Off-chain settlement</span>
-            </span>
+    <div className="mx-auto w-full max-w-[480px] lg:ml-auto">
+      <div className="space-y-3.5">
+        <article className="relative flex min-h-[280px] flex-col overflow-hidden rounded-2xl border border-white/[0.09] bg-gradient-to-br from-[#17171a] via-[#111114] to-[#0b0b0e] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.38)] sm:p-6">
+          <div className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-[#e7d3a1]/80 to-transparent" />
+          <svg viewBox="0 0 148 96" className="pointer-events-none absolute right-3 top-14 h-24 w-36 opacity-[0.12]" fill="none" aria-hidden="true">
+            <path d="M8 20h132v64H8z" stroke="#D4AF6A" strokeWidth="1.4" />
+            <path d="M8 28 74 62 140 28" stroke="#D4AF6A" strokeWidth="1.4" />
+          </svg>
+          <div className="relative flex items-center justify-between gap-3">
+            <p className="display text-2xl leading-none">Velope</p>
+            <div className="flex shrink-0 rounded-full border border-white/10 bg-black/30 p-0.5" role="group" aria-label="Preview surface">
+              <button type="button" className={faceClass(face === "private")} aria-pressed={face === "private"} onClick={() => setFace("private")}>
+                Private
+              </button>
+              <button type="button" className={faceClass(face === "explorer")} aria-pressed={face === "explorer"} onClick={() => setFace("explorer")}>
+                BscScan view
+              </button>
+            </div>
           </div>
-          <div className="mt-auto">
-            <p className="font-mono text-3xl tracking-tight tabular-nums">2,480.00</p>
-            <p className="mt-1 text-sm text-secondary">USDT · private balance</p>
+          <div className="relative mt-8 flex min-h-[148px] flex-1 flex-col justify-end">
+            {face === "private" ? (
+              <>
+                <p className="font-mono text-4xl tracking-tight tabular-nums">2,480.00</p>
+                <p className="mt-1 text-sm text-secondary">USDT · private balance</p>
+                <div className="mt-8 flex items-center justify-between gap-3">
+                  <div className="flex gap-1.5">
+                    {["USDT", "USDC", "BNB"].map((symbol) => (
+                      <span key={symbol} className="rounded-full border border-white/10 px-2 py-0.5 text-[11px] text-secondary">{symbol}</span>
+                    ))}
+                  </div>
+                  <span className="shrink-0 text-[11px] text-muted">0 BSC gas · Off-chain</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center gap-2 text-secondary">
+                  <ShieldCheck size={16} strokeWidth={1.5} className="text-[#c4b49a]" aria-hidden="true" />
+                  <p className="text-sm font-medium text-fg">Hidden from public explorers</p>
+                </div>
+                <p className="mt-4 font-mono text-2xl tracking-[0.28em] text-muted">••••••••</p>
+                <dl className="mt-6 grid gap-1.5 text-xs text-secondary">
+                  <div className="flex justify-between gap-3"><dt>Public wallet link</dt><dd className="text-fg">None</dd></div>
+                  <div className="flex justify-between gap-3"><dt>Settlement</dt><dd className="text-fg">Shielded off-chain</dd></div>
+                  <div className="flex justify-between gap-3"><dt>Gas footprint</dt><dd className="tabular-nums text-fg">0 BNB</dd></div>
+                </dl>
+              </>
+            )}
+          </div>
+        </article>
+        <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-5 py-4">
+          <div className="flex items-center justify-between gap-3">
+            <span className="inline-flex items-center rounded-full border border-emerald-400/35 bg-emerald-400/10 px-2.5 py-1 text-xs font-medium text-emerald-300">ERC-191 Verified ✓</span>
+            <span className="text-xs text-muted">Sample receipt</span>
+          </div>
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <p className="min-w-0 text-xs tabular-nums text-secondary">45.00 USDT · 0.000 BNB gas · Zero-wallet proof</p>
+            <Link href="/verify" className="shrink-0 text-sm text-[#D4AF6A] transition-colors hover:text-[#f0ddb0]">Try /verify →</Link>
           </div>
         </div>
       </div>
+      <p className="mt-3 text-center text-xs text-muted">Interactive sample preview — real pockets stay encrypted locally.</p>
     </div>
   );
+}
+
+function faceClass(active: boolean) {
+  return `h-7 whitespace-nowrap rounded-full px-2.5 text-[11px] transition-colors ${active ? "bg-white/[0.1] text-white" : "text-secondary hover:text-white"}`;
 }
