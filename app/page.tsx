@@ -66,10 +66,6 @@ function LandingShowcase() {
       <div className="space-y-3.5">
         <article className="relative flex min-h-[280px] flex-col overflow-hidden rounded-2xl border border-white/[0.09] bg-gradient-to-br from-[#17171a] via-[#111114] to-[#0b0b0e] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.38)] sm:p-6">
           <div className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-[#e7d3a1]/80 to-transparent" />
-          <svg viewBox="0 0 148 96" className="pointer-events-none absolute right-3 top-14 h-24 w-36 opacity-[0.12]" fill="none" aria-hidden="true">
-            <path d="M8 20h132v64H8z" stroke="#D4AF6A" strokeWidth="1.4" />
-            <path d="M8 28 74 62 140 28" stroke="#D4AF6A" strokeWidth="1.4" />
-          </svg>
           <div className="relative flex items-center justify-between gap-3">
             <p className="display text-2xl leading-none">Velope</p>
             <div className="flex shrink-0 rounded-full border border-white/10 bg-black/30 p-0.5" role="group" aria-label="Preview surface">
@@ -82,6 +78,10 @@ function LandingShowcase() {
             </div>
           </div>
           <div className="relative mt-8 flex min-h-[148px] flex-1 flex-col justify-end">
+            <svg viewBox="0 0 148 96" className={`pointer-events-none absolute right-0 top-0 h-16 w-[5.25rem] transition-opacity duration-300 sm:h-24 sm:w-36 ${face === "private" ? "text-[#E4C98A] opacity-[0.32]" : "text-slate-200 opacity-[0.09]"}`} fill="rgba(212,175,55,0.035)" aria-hidden="true">
+              <path d="M8 16h132v68H8z" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M8 24 74 58 140 24" stroke="currentColor" strokeWidth="1.4" />
+            </svg>
             {face === "private" ? (
               <>
                 <div className="flex items-center gap-2">
