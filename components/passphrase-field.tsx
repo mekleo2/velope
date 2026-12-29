@@ -1,5 +1,6 @@
 "use client";
 
+import { Eye, EyeOff } from "lucide-react";
 import { passphraseChecklist } from "@/lib/client/passphrase";
 import { inputClass } from "@/components/kit";
 
@@ -14,10 +15,11 @@ export function PassphraseInput({
   shown: boolean;
   onToggle: () => void;
 }) {
+  const label = shown ? "Hide passphrase" : "Show passphrase";
   return (
     <div className="relative w-full">
       <input
-        className={`${inputClass} pr-16`}
+        className={`${inputClass} pr-11`}
         type={shown ? "text" : "password"}
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -28,11 +30,13 @@ export function PassphraseInput({
       />
       <button
         type="button"
-        className="absolute inset-y-0 right-0 px-3 text-sm text-secondary hover:text-fg"
+        className="absolute inset-y-0 right-0 inline-flex w-10 items-center justify-center rounded-r-lg text-zinc-400 transition-colors hover:text-zinc-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[rgba(212,175,106,0.45)]"
+        aria-label={label}
+        title={label}
         aria-pressed={shown}
         onClick={onToggle}
       >
-        {shown ? "Hide" : "Show"}
+        {shown ? <EyeOff size={16} strokeWidth={1.5} aria-hidden="true" /> : <Eye size={16} strokeWidth={1.5} aria-hidden="true" />}
       </button>
     </div>
   );
