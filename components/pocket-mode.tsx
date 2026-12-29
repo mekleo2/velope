@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAccount, useSignMessage } from "wagmi";
-import { Card, Field, Notice, Primary } from "@/components/ui";
+import { Card, Field, Notice } from "@/components/ui";
 import { inputClass } from "@/components/kit";
 import { PassphraseChecklist, PassphraseInput, PassphraseStrength } from "@/components/passphrase-field";
 import { VaultFilePicker, BackupConfirmButton, type VaultBackup } from "@/components/vault-file";
@@ -187,6 +187,18 @@ function shortAddress(address: string) {
   return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
 
+const goldButton =
+  "inline-flex h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:brightness-100";
+
+function ReplaceCallout({ checked, onChange, children }: { checked: boolean; onChange: (checked: boolean) => void; children: React.ReactNode }) {
+  return (
+    <label className="flex items-start gap-2.5 rounded-xl border border-amber-500/20 bg-amber-500/[0.05] px-3.5 py-2.5 text-xs text-zinc-300">
+      <input type="checkbox" className="mt-0.5 shrink-0" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span>{children}</span>
+    </label>
+  );
+}
+
 function pocketLabel(local: LocalSnapshot) {
   if (local.unlocked && local.address) return `Private pocket ${shortAddress(local.address)}`;
   if (local.saved) return "Private pocket · Locked";
@@ -329,7 +341,7 @@ export function PocketControls() {
               </button>
             ))}
           </div>
-          {setup.view === "import" ? <ImportPocketForm onDone={() => setup.setOpen(false)} /> : <CreatePocketForm onDone={() => setup.setOpen(false)} />}
+          {setup.view === "import" ? <ImportPocketForm key="import" onDone={() => setup.setOpen(false)} /> : <CreatePocketForm key="create" onDone={() => setup.setOpen(false)} />}
           {error ? <Notice tone="danger">{error}</Notice> : null}
         </Card>
       ) : null}
@@ -367,9 +379,9 @@ function UnlockFields({ onDone }: { onDone?: () => void }) {
       <Field label="Passphrase">
         <PassphraseInput value={passphrase} onChange={setPassphrase} shown={shown} onToggle={() => setShown((value) => !value)} />
       </Field>
-      <Primary disabled={pocket.local.busy || !passphrase} type="submit">
+      <button type="submit" className={goldButton} disabled={pocket.local.busy || !passphrase}>
         {pocket.local.busy ? "Unlocking…" : "Unlock pocket"}
-      </Primary>
+      </button>
       {error ? <Notice tone="danger">{error}</Notice> : null}
     </form>
   );
@@ -445,10 +457,9 @@ function CreatePocketForm({ onDone }: { onDone: () => void }) {
       }}
     >
       {pocket.local.saved ? (
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1" checked={ack} onChange={(event) => setAck(event.target.checked)} />
+        <ReplaceCallout checked={ack} onChange={setAck}>
           Replace the private pocket saved in this browser. This does not delete a .vpvault file you already downloaded.
-        </label>
+        </ReplaceCallout>
       ) : null}
       <Field label="Pocket name (optional)">
         <input id="pocket-name" name="pocketName" maxLength={24} className={inputClass} value={pocketName} onChange={(event) => setPocketName(event.target.value)} placeholder="Main" />
@@ -468,11 +479,7 @@ function CreatePocketForm({ onDone }: { onDone: () => void }) {
           <PassphraseInput value={again} onChange={setAgain} shown={fields.shownAgain} onToggle={() => fields.setShownAgain((value) => !value)} placeholder="Re-enter passphrase" />
         </span>
       </label>
-      <button
-        type="submit"
-        disabled={!canCreate}
-        className="inline-flex h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:brightness-100"
-      >
+      <button type="submit" disabled={!canCreate} className={goldButton}>
         {pocket.local.busy ? "Creating…" : "Create pocket"}
       </button>
       <p className="text-center text-xs text-zinc-400">Local AES-GCM vault · Passphrase never leaves your device.</p>
@@ -489,7 +496,7 @@ function ImportPocketForm({ onDone }: { onDone: () => void }) {
   const [ack, setAck] = useState(false);
   const [error, setError] = useState("");
   const fields = useHiddenPassphrase();
-  const ready = Boolean(backup && passphrase && (!pocket.local.saved || ack));
+  const canImport = Boolean(backup && passphrase) && !pocket.local.busy && (!pocket.local.saved || ack);
 
   async function submit() {
     if (!backup) return;
@@ -517,14 +524,14 @@ function ImportPocketForm({ onDone }: { onDone: () => void }) {
       className="grid gap-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (ready && !pocket.local.busy) void submit();
+        if (!canImport) return;
+        void submit();
       }}
     >
       {pocket.local.saved ? (
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1" checked={ack} onChange={(event) => setAck(event.target.checked)} />
+        <ReplaceCallout checked={ack} onChange={setAck}>
           Replace the private pocket saved in this browser with this file.
-        </label>
+        </ReplaceCallout>
       ) : null}
       <Field label=".vpvault file">
         <VaultFilePicker
@@ -544,9 +551,9 @@ function ImportPocketForm({ onDone }: { onDone: () => void }) {
       <Field label="Passphrase">
         <PassphraseInput value={passphrase} onChange={setPassphrase} shown={fields.shown} onToggle={() => fields.setShown((value) => !value)} />
       </Field>
-      <Primary disabled={pocket.local.busy || !ready} type="submit">
+      <button type="submit" className={goldButton} disabled={!canImport}>
         {pocket.local.busy ? "Unlocking…" : "Import .vpvault"}
-      </Primary>
+      </button>
       {error ? <Notice tone="danger">{error}</Notice> : null}
     </form>
   );
@@ -586,9 +593,14 @@ export function PocketOnboarding({ onDone, onView }: { onDone?: () => void; onVi
             <button type="button" className={`seg flex-1 ${panel === "create" ? "border-[rgba(212,175,106,0.4)] bg-white/[0.06] text-fg" : ""}`} onClick={() => setPicked("create")}>Create pocket</button>
             <button type="button" className={`seg flex-1 ${panel === "import" ? "border-[rgba(212,175,106,0.4)] bg-white/[0.06] text-fg" : ""}`} onClick={() => setPicked("import")}>Import .vpvault</button>
           </div>
-          {panel === "import" ? <ImportPocketForm onDone={done} /> : <CreatePocketForm onDone={done} />}
+          {panel === "import" ? <ImportPocketForm key="import" onDone={done} /> : <CreatePocketForm key="create" onDone={done} />}
         </div>
       )}
+      {pocket.local.saved && panel !== "unlock" ? (
+        <button type="button" className="mt-4 text-sm text-zinc-400 transition-colors hover:text-zinc-200" onClick={() => setPicked("unlock")}>
+          ← Back to unlock{pocket.local.savedAddress ? ` ${shortAddress(pocket.local.savedAddress)}` : ""}
+        </button>
+      ) : null}
       </div>
     </div>
   );
